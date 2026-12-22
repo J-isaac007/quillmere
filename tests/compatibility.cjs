@@ -38,3 +38,8 @@ const fixed = map => map.items.filter(item => !trees(item));
 compare(fixed(range),fixed(variation));
 assert.notDeepEqual(range.items.filter(trees),variation.items.filter(trees));
 console.log('PASS: v1 reader accepted the sample, draft, range and forest variation. All non-tree items match.');
+const multi = parse(read('.build/multi.quill'));
+assert.equal(multi.items[5].edit_group,multi.items[8].edit_group);
+assert.equal(multi.items[5].stamp_angle,-15);
+assert.equal(multi.items[5].stamp_flip,true);
+console.log('PASS: v1 reader accepted grouped items and kept the optional stamp transforms.');

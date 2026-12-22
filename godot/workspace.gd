@@ -3,6 +3,8 @@ extends Control
 const Document = preload("res://document.gd")
 const Art = preload("res://illustration.gd")
 const Mountains = preload("res://mountain_range.gd")
+const Selection = preload("res://selection.gd")
+signal selection_changed
 signal range_updated
 signal changed(before: Dictionary, message: String)
 signal inspected(index: int)
@@ -17,7 +19,9 @@ var offset := Vector2.ZERO
 var tool := "Symbols"
 var sizes := {"Symbols":90,"Land":80,"Rivers":5,"Paths":3,"Labels":28,"Eraser":35,"Forest":150}
 var symbol := 0
-var selected := -1
+var selection := Selection.new()
+var selected: int:
+	get: return selection.ids[0] if selection.ids.size()==1 else -1
 var edit_bends := false
 var dragged_bend := -1
 var lower := false
@@ -88,7 +92,9 @@ func choose(next: String, idx := -1):
 	if tool == "Range" and next != "Range":
 		discard_range()
 	tool = next
-	selected = idx
+	selection.reset(idx)
+	if next!="Select" or idx>=0:
+		selection.filter = 0
 	edit_bends = false
 	dragged_bend = -1
 	mouse_default_cursor_shape = CURSOR_ARROW if next in ["Select","Atlas"] else (CURSOR_DRAG if next=="Pan" else CURSOR_CROSS)
@@ -172,23 +178,58 @@ func apply_range():
 	discard_range()
 	changed.emit(prior,"Added %d editable features   •   Ctrl Z undoes the range" % total)
 
-func draw_guides():
-	var c := overlay
-	var pen := 1.7 / art.scale.x
-	if selected >= 0 and selected < model.data.items.size():
-		var it: Dictionary = model.data.items[selected]
-		if it.layer in ["paths","rivers"]:
-			c.draw_polyline(Document.line(it),Color("de8d3c"),pen)
+func draw_selection(c: Node2D, pen: float):
+	var batch := selection.ids.size()>1
+	var frame := Rect2()
+	var first := true
+	for idx in selection.ids:
+		var it: Dictionary = model.data.items[idx]
+		var bounds: Rect2
+		if it.has("points"):
+			var path := Document.line(it)
+			bounds = Selection.bounds(path)
+			if path.size()>=2:
+				c.draw_polyline(path,Color("432f24"),pen*2,true)
+				c.draw_polyline(path,Color("ffcf73"),pen,true)
 			if edit_bends:
 				var handles := handles_for(it)
-				c.draw_polyline(handles,Color("382a2080"),pen*0.65)
+				if handles.size()>=2:
+					c.draw_polyline(handles,Color("382a2080"),pen*0.65)
 				for i in handles.size():
 					var fill := Color("f2bd6a") if i in [0,handles.size()-1] else Color("fff2d7")
 					c.draw_circle(handles[i],pen*2.75,Color("493329"),true,-1,true)
 					c.draw_circle(handles[i],pen*1.95,fill,true,-1,true)
 		else:
-			var rect: Rect2 = Art.stamp_rect(it) if it.layer=="symbols" else art.labels[selected].bounds
-			c.draw_rect(rect.grow(5), Color("29383c"), false,pen)
+			bounds = Art.stamp_bounds(it) if it.layer=="symbols" else art.labels[idx].bounds
+			if batch:
+				var anchor := bounds.get_center()
+				c.draw_circle(anchor,pen*2.5,Color("29303b"),true,-1,true)
+				c.draw_circle(anchor,pen*1.65,Color("ffdc91"),true,-1,true)
+			else:
+				c.draw_rect(bounds.grow(pen*1.8),Color("23303c"),false,pen*1.8)
+				c.draw_rect(bounds.grow(pen*1.8),Color("ffda93"),false,pen*0.8)
+		frame = bounds if first else frame.merge(bounds)
+		first = false
+	if batch:
+		frame = frame.grow(5*pen)
+		var corners := [frame.position,Vector2(frame.end.x,frame.position.y),frame.end,Vector2(frame.position.x,frame.end.y)]
+		c.draw_rect(frame,Color("253446"),false,pen)
+		for i in 4:
+			c.draw_dashed_line(corners[i-1],corners[i],Color("fff2d7"),pen,4*pen)
+	if selection.outline.size()>1:
+		var polygon := selection.polygon()
+		polygon.append(polygon[0])
+		var ink := Color("ffc278") if selection.mode!=Selection.Mode.SUBTRACT else Color("ff8178")
+		if not selection.lasso:
+			c.draw_rect(Rect2(selection.outline[0],selection.outline[1]-selection.outline[0]).abs(),Color(ink,0.16))
+		c.draw_polyline(polygon,Color("202734"),pen*2.6,true)
+		c.draw_polyline(polygon,ink,pen*1.2,true)
+
+func draw_guides():
+	var c := overlay
+	var pen := 1.7 / art.scale.x
+	if tool=="Select":
+		draw_selection(c,pen)
 	if not pending.is_empty():
 		var pts := Document.line(pending)
 		var col := Color("80b6c5") if tool=="Rivers" or (tool=="Land" and lower) else (Color("e8d3ad") if tool=="Land" else Color("974422"))
@@ -218,7 +259,10 @@ func _gui_input(e: InputEvent):
 	if e is InputEventMouseButton:
 		if e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN] and e.pressed and not down:
 			magnify(1.16 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1/1.16,e.position)
-		if edit_bends and not down and e.pressed and not Input.is_key_pressed(KEY_SPACE):
+		if e.button_index==MOUSE_BUTTON_RIGHT and e.pressed and down and tool=="Select":
+			cancel_selection_drag()
+			return
+		if edit_bends and not down and e.pressed and not (e.shift_pressed or e.alt_pressed or e.ctrl_pressed or Input.is_key_pressed(KEY_SPACE)):
 			if e.button_index==MOUSE_BUTTON_RIGHT:
 				remove_bend(cursor)
 				return
@@ -229,6 +273,8 @@ func _gui_input(e: InputEvent):
 			return
 		if not e.pressed:
 			panning = false
+			if down and tool=="Select" and not selection.outline.is_empty():
+				update_stroke(cursor.clamp(Vector2.ZERO,Document.PAGE.end))
 			if down and tool=="Range" and Document.PAGE.has_point(cursor):
 				update_stroke(cursor)
 			finish()
@@ -238,11 +284,13 @@ func _gui_input(e: InputEvent):
 			if tool=="Pan" or e.button_index==MOUSE_BUTTON_MIDDLE or Input.is_key_pressed(KEY_SPACE):
 				panning = true
 			elif Document.PAGE.has_point(cursor):
-				begin(cursor)
+				begin(cursor,e.shift_pressed,e.alt_pressed,e.ctrl_pressed)
 	elif e is InputEventMouseMotion:
 		if panning:
 			offset += e.relative
 			position_map()
+		elif down and tool=="Select":
+			update_stroke(cursor.clamp(Vector2.ZERO,Document.PAGE.end))
 		elif down and Document.PAGE.has_point(cursor):
 			update_stroke(cursor)
 
@@ -292,8 +340,25 @@ func insert_bend(p: Vector2):
 	item.points.insert(best+1,p.y)
 	changed.emit(prior,"Added bend")
 
-func begin(p: Vector2):
-	if edit_bends:
+func selection_updated():
+	edit_bends = false
+	dragged_bend = -1
+	overlay.queue_redraw()
+	selection_changed.emit()
+
+func cancel_selection_drag():
+	if not down or tool!="Select":
+		return
+	down = false
+	if selection.outline.is_empty():
+		model.data = before
+		before = {}
+		refresh()
+	selection.outline.clear()
+	selection_updated()
+
+func begin(p: Vector2, additive := false, subtract := false, force_area := false):
+	if edit_bends and not (additive or subtract or force_area):
 		dragged_bend = nearest_bend(p)
 		if dragged_bend >= 0:
 			before = model.data.duplicate(true)
@@ -317,11 +382,22 @@ func begin(p: Vector2):
 	if tool == "Labels":
 		label_requested.emit(p)
 		return
-	if tool in ["Select","Atlas"]:
+	if tool=="Atlas":
 		var idx := art.hit(p)
 		inspected.emit(idx)
 		if idx < 0:
 			return
+	elif tool=="Select":
+		var idx := art.hit(p,5.0,selection.matches)
+		if idx<0 or additive or subtract or force_area:
+			selection.click_hit = idx
+			selection.mode = Selection.Mode.SUBTRACT if subtract else (Selection.Mode.ADD if additive else Selection.Mode.REPLACE)
+			selection.outline = PackedVector2Array([p])
+			down = true
+			return
+		if idx not in selection.ids:
+			selection.combine(model.data,[idx],Selection.Mode.REPLACE)
+			selection_updated()
 	down = true
 	start = p
 	last = p
@@ -358,21 +434,17 @@ func erase_at(p: Vector2):
 		refresh()
 
 func update_stroke(p: Vector2):
-	if tool=="Select" and selected >= 0:
-		var original: Dictionary = before.items[selected]
-		var item: Dictionary = model.data.items[selected]
-		var delta := p-start
+	if tool=="Select":
+		if not selection.outline.is_empty():
+			selection.trace(p,2.0/art.scale.x)
+			overlay.queue_redraw()
+			return
 		if dragged_bend >= 0:
+			var item: Dictionary = model.data.items[selected]
 			item.points[dragged_bend] = p.x
 			item.points[dragged_bend+1] = p.y
-		elif original.layer in ["paths","rivers"]:
-			for i in range(0,item.points.size(),2):
-				item.points[i] = original.points[i]+delta.x
-				item.points[i+1] = original.points[i+1]+delta.y
 		else:
-			var moved := (Document.point(original)+delta).clamp(Vector2.ZERO,Document.PAGE.size)
-			item.x = moved.x
-			item.y = moved.y
+			selection.move(model.data.items,before.items,p-start)
 		refresh()
 	elif tool == "Eraser":
 		erase_at(p)
@@ -395,6 +467,10 @@ func finish():
 		return
 	down = false
 	dragged_bend = -1
+	if tool=="Select" and not selection.outline.is_empty():
+		selection.resolve(model.data,3.0/art.scale.x)
+		selection_updated()
+		return
 	if tool == "Range":
 		range_stroke = pending.points
 		pending = {}

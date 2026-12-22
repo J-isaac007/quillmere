@@ -12,7 +12,7 @@ Our bet is that an artist should decide **where things belong**. Quillmere shoul
 
 ## First 0.4 milestone · Selective terrain previews
 
-Keep the existing dark editor. The first development build supports forest-only and foothill-only variations, fixed peaks and passes, two-way preview swapping and original-map comparison. These changes stay outside project history until Apply. The next milestone is selecting and correcting individual objects in the resulting range.
+Keep the existing dark editor. The first development build supports forest-only and foothill-only variations, fixed peaks and passes, two-way preview swapping and original-map comparison. These changes stay outside project history until Apply. The next build adds rectangle and lasso selection, type filters and batch editing. Artists can isolate a grove, move it as a group and undo that movement in one step.
 
 ## Mountain range milestone
 

@@ -12,6 +12,26 @@ Launch [Quillmere 0.4 for Windows](dist/Godot/Quillmere-0.4-dev.exe) after build
 
 The first launch opens **The Elden Isles**. Click **Atlas**, search for “salt” and choose Westhaven. Edit the town's history, drag the village to another part of the coast, then press **F** to see the whole map.
 
+## Select and edit multiple objects in 0.4
+
+Press **V** and choose **Rectangle** or **Lasso**. Drag from empty space, or hold **Ctrl** to start over artwork. The lasso closes when you release. Include the center of each symbol or label. Crossing a road or river selects the entire line. Land strokes and the compass stay outside the selection.
+
+Use the type menu to narrow the set. For example, choose **Trees** and lasso a grove to move it without disturbing nearby buildings. **All** selects every visible match on the sheet. Gold dots mark selected objects, and highlighted lines show selected routes. [View the batch editor](examples/Multiple-selection.png).
+
+| Action | Shortcut |
+| --- | --- |
+| Add or subtract objects by clicking or dragging | Shift or Alt |
+| Select all visible matches | Ctrl A |
+| Move the set | Drag a selected object |
+| Nudge 1 or 10 map pixels | Arrows or Shift + arrows |
+| Copy and paste within this running editor | Ctrl C and Ctrl V |
+| Duplicate with an offset | Ctrl D |
+| Group or ungroup | Ctrl G or Ctrl Shift G |
+| Delete selected objects | Delete |
+| Cancel a drag or clear the selection | Esc |
+
+The inspector also scales, rotates, mirrors, aligns and reorders the set. Front and back apply within each drawing layer. Mirroring keeps text readable. Each edit takes one undo step. Use **All objects** with all layers visible to edit an entire group. Hidden and filtered members stay put. Groups and symbol transforms are saved in the project. Older versions can open the map but ignore the new group and stamp transform fields.
+
 ## Try selective terrain generation in 0.4
 
 Press **M** and draw a ridge across open land. Set **Vary** to **Forests only** and click **New variation**. The trees change while every river, pass, peak and foothill stays in place. **Foothills only** keeps the forests fixed instead. **Keep peaks & passes** replaces the rivers, foothills and trees. **Whole range** rerolls everything along the stroke.

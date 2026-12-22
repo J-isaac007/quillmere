@@ -152,6 +152,7 @@ func _ready():
 	add(center,bg,true)
 	bg.add_child(work)
 	work.initialize(model)
+	work.selection_changed.connect(rebuild_selection)
 	work.inspected.connect(func(idx): choose("Select",idx))
 	work.changed.connect(commit)
 	work.range_updated.connect(refresh_range)
@@ -551,17 +552,134 @@ func field_changed(item: Dictionary, control: Control, prop: String):
 	autosave.start()
 	work.refresh()
 
+func rebuild_selection():
+	end_field()
+	clear(inspector)
+	selection_panel()
+
+func select_all_visible():
+	end_field()
+	work.selection.all_visible(model.data)
+	work.selection_updated()
+
+func select_filter(index: int):
+	work.selection.filter = index
+	work.selection.ids = work.selection.ids.filter(func(i): return work.selection.matches(model.data.items[i]))
+	work.selection_updated()
+
+func selection_action(action: String, delta := Vector2.ZERO):
+	if work.tool!="Select" or work.down:
+		return
+	end_field()
+	var sel := work.selection
+	if action=="paste":
+		if sel.clipboard.is_empty():
+			hint.text = "   Copy map objects first."
+			return
+	elif sel.ids.is_empty():
+		return
+	var count := sel.ids.size()
+	if action=="group" and count<2:
+		hint.text = "   Select at least two objects to group them."
+		return
+	if action=="copy":
+		sel.copy(model.data.items)
+		rebuild_selection()
+		hint.text = "   Copied %d   •   Ctrl V to paste" % count
+		return
+	var prior := model.data
+	var candidate := model.data.duplicate(true)
+	var old_ids := sel.ids.duplicate()
+	sel.edit(candidate,action,delta)
+	if not Document.valid(candidate) or JSON.stringify(candidate,"",false,true).to_utf8_buffer().size()>12000000:
+		sel.ids = old_ids
+		hint.text = "   Edit exceeds project limits. Try a smaller selection."
+		return
+	if action=="paste":
+		sel.paste_count += 1
+		sel.filter = 0
+	model.data = candidate
+	commit(prior)
+	# Leave the scroller in place during repeated transforms. Single-object
+	# controls capture an item reference and must rebind after a snapshot swap.
+	if sel.ids.size()<2 or action in ["group","ungroup","paste","duplicate","front","back"]:
+		work.selection_updated()
+	if action=="delete":
+		hint.text = "   Removed %d   •   Ctrl Z to undo" % count
+
+func edit_row(parent: Control, entries: Array):
+	var row := stack(parent,false,5)
+	for entry in entries:
+		var b := button(row,entry[0],"",selection_action.bind(entry[1]),entry[2])
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size",13)
+		b.add_theme_stylebox_override("normal",box(SURFACE,5,7))
+		if entry[1]=="paste":
+			b.disabled = work.selection.clipboard.is_empty()
+		if entry[1]=="ungroup":
+			b.disabled = not work.selection.ids.any(func(i): return model.data.items[i].has("edit_group"))
+
+func batch_panel(panel: Control):
+	var counts := {}
+	for idx in work.selection.ids:
+		var layer: String = model.data.items[idx].layer
+		counts[layer] = counts.get(layer,0)+1
+	var parts := PackedStringArray()
+	for layer in counts:
+		parts.append("%s %d" % [layer.capitalize(),counts[layer]])
+	paragraph("   ·   ".join(parts),panel)
+	edit_row(panel,[["Duplicate","duplicate","Ctrl D"],["Copy","copy","Ctrl C"],["Paste","paste","Ctrl V"]])
+	edit_row(panel,[["Group","group","Ctrl G"],["Ungroup","ungroup","Ctrl Shift G"]])
+	add(panel,HSeparator.new())
+	edit_row(panel,[["Smaller","smaller","Scale down by a factor of 1.1"],["Larger","larger","Scale up by a factor of 1.1"],["Mirror","mirror","Flip horizontally, keeping text readable"]])
+	edit_row(panel,[["Rotate −15°","left","Turn counterclockwise"],["Rotate +15°","right","Turn clockwise"]])
+	edit_row(panel,[["Align row","row","Align center heights"],["Align column","column","Align center positions horizontally"]])
+	edit_row(panel,[["To front","front","Bring to front within each layer"],["To back","back","Send to back within each layer"]])
+	var actions := stack(inspector,false,4)
+	button(actions,"Clear","x",choose.bind("Select"),"Clear selection (Esc)")
+	var remove := button(actions,"Delete %d" % work.selection.ids.size(),"trash-2",remove_selected,"Delete selected objects")
+	remove.size_flags_horizontal = SIZE_EXPAND_FILL
+	remove.add_theme_color_override("font_color",Color("ffb09c"))
+	hint.text = "   Drag to move   •   Arrows nudge   •   Shift + arrows move 10 px"
+
 func selection_panel():
+	var sel := work.selection
+	heading.text = "%d selected" % sel.ids.size() if sel.ids.size()>1 else "Select"
+	hint.text = "   Shift adds   •   Alt subtracts   •   Ctrl + drag starts over objects"
+	var shapes := stack(inspector,false,5)
+	for shape in ["Rectangle","Lasso"]:
+		var b := button(shapes,shape,"scan" if shape=="Rectangle" else "circle-dashed",func():
+			sel.lasso = shape=="Lasso"
+			rebuild_selection())
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		set_active(b,sel.lasso==(shape=="Lasso"))
+	var row := stack(inspector,false,5)
+	var types := OptionButton.new()
+	for entry in sel.TYPES:
+		types.add_item(entry)
+	types.selected = sel.filter
+	types.size_flags_horizontal = SIZE_EXPAND_FILL
+	types.item_selected.connect(select_filter)
+	types.tooltip_text = "Limit selection to this type"
+	add(row,types)
+	button(row,"All","",select_all_visible,"Select all visible matches (Ctrl A)")
+	add(inspector,HSeparator.new())
+	var panel := stack(scroll(inspector),true,5 if sel.ids.size()>1 else 8,true)
+	if sel.ids.size()>1:
+		batch_panel(panel)
+		return
 	var idx := work.selected
 	if idx < 0:
-		paragraph("Click an object to edit it. Drag to move it. Name a place to add it to your atlas.")
-		check(inspector,"Show compass",model.data.compass,func(on):
+		paragraph("Drag from empty space to select. Hold Ctrl to start over artwork. Shift adds and Alt removes.",panel)
+		paragraph("Enclose the center of a symbol or label, or cross a road or river. Hidden layers are skipped.",panel)
+		if not sel.clipboard.is_empty():
+			button(panel,"Paste objects","copy",selection_action.bind("paste"),"Ctrl V")
+		check(panel,"Show compass",model.data.compass,func(on):
 			var prev := model.data.duplicate(true)
 			model.data.compass = on
 			commit(prev))
 		return
 	var item: Dictionary = model.data.items[idx]
-	var panel := stack(scroll(inspector),true,9,true)
 	label(panel,Art.NAMES[int(item.id)] if item.layer=="symbols" else item.layer.capitalize(),14,GOLD)
 	if item.layer in ["symbols","labels"]:
 		label(panel,"Place name",13)
@@ -590,7 +708,7 @@ func selection_panel():
 		paragraph("Notes are excluded from PNG exports.",panel)
 	var path: bool = item.layer in ["rivers","paths"]
 	if path:
-		check(panel,"Edit bends",false,func(on):
+		check(panel,"Edit bends",work.edit_bends,func(on):
 			work.edit_bends=on
 			work.overlay.queue_redraw())
 		paragraph("Drag a handle to move it. Double-click the line to add a bend or right-click a handle to remove it. Turn off Edit bends to move the whole line.",panel)
@@ -603,6 +721,9 @@ func selection_panel():
 	adjust(panel,item,"size","Width" if path else "Size",1 if path else 8,20 if path else (100 if item.layer=="labels" else 300))
 	if item.layer=="labels":
 		adjust(panel,item,"angle","Rotation",-180,180)
+	edit_row(panel,[["Duplicate","duplicate","Ctrl D"],["Copy","copy","Ctrl C"],["Paste","paste","Ctrl V"]])
+	if item.has("edit_group"):
+		button(panel,"Ungroup","",selection_action.bind("ungroup"))
 	button(panel,"Delete","trash-2",remove_selected)
 
 func adjust(panel: Node, item: Dictionary, key: String, caption: String, low: int, high: int):
@@ -622,13 +743,7 @@ func adjust(panel: Node, item: Dictionary, key: String, caption: String, low: in
 		start.clear())
 
 func remove_selected():
-	if work.selected < 0:
-		return
-	end_field()
-	var prev := model.data.duplicate(true)
-	model.data.items.remove_at(work.selected)
-	choose("Select")
-	commit(prev)
+	selection_action("delete")
 
 func toggle_layer(key: String):
 	end_field()
@@ -639,7 +754,7 @@ func toggle_layer(key: String):
 		model.data.hidden.erase(key)
 	else:
 		model.data.hidden.append(key)
-	if work.selected >= 0:
+	if not work.selection.ids.is_empty():
 		choose("Select")
 	commit(prior)
 
@@ -661,6 +776,9 @@ func commit(prior: Dictionary, message := ""):
 		hint.text = "   "+message
 
 func save_draft():
+	if work.down:
+		autosave.start()
+		return
 	status.text = "Saved locally" if model.save(draft_path) else "Draft failed · use Save"
 
 func flush_draft():
@@ -789,6 +907,7 @@ func help():
 	popup.title = "Using Quillmere"
 	popup.dialog_text = "Click the map title to start, rename or open a project.\nSave a .quill file to keep a copy. Autosave keeps one local draft.\n\nV   Select and edit         H   Pan         L   Land\nR   Rivers                        P   Paths      B   Forest brush\nS   Symbols                    T   Labels     E   Eraser\nA   Search the atlas       F   Fit map   Tab   Inspector\n\nHold Space and drag to pan. Scroll to zoom.\nCtrl Z to undo a whole stroke. Ctrl Shift Z to redo.\nCtrl S to save. Ctrl O to open."
 	popup.dialog_text += "\n\nM   Mountain range     Hold C   Compare     Enter   Apply     Esc   Discard"
+	popup.dialog_text += "\n\nSelection     Shift adds     Alt subtracts     Ctrl drag starts over artwork\nCtrl A   All visible     Ctrl D   Duplicate     Ctrl C / V   Copy / paste\nCtrl G   Group     Ctrl Shift G   Ungroup     Arrows   Nudge     Esc   Cancel"
 	add_child(popup)
 	popup.visibility_changed.connect(func():
 		if not popup.visible: popup.queue_free())
@@ -800,6 +919,10 @@ func release_compare():
 		work.show_original(false)
 
 func _input(e: InputEvent):
+	if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE and work.down and work.tool=="Select":
+		work.cancel_selection_drag()
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventKey and e.keycode==KEY_C and not e.pressed:
 		release_compare()
 	if not e is InputEventKey or not e.pressed or e.echo or work.down:
@@ -813,6 +936,19 @@ func _input(e: InputEvent):
 	elif e.ctrl_pressed:
 		if e.keycode in [KEY_Z,KEY_Y]:
 			history(e.keycode==KEY_Z and not e.shift_pressed)
+		elif work.tool=="Select":
+			match e.keycode:
+				KEY_A: select_all_visible()
+				KEY_D: selection_action("duplicate")
+				KEY_C: selection_action("copy")
+				KEY_V: selection_action("paste")
+				KEY_G: selection_action("ungroup" if e.shift_pressed else "group")
+				_: return
+		else:
+			return
+	elif work.tool=="Select" and e.keycode in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
+		var direction: Vector2 = {KEY_LEFT:Vector2.LEFT,KEY_RIGHT:Vector2.RIGHT,KEY_UP:Vector2.UP,KEY_DOWN:Vector2.DOWN}[e.keycode]
+		selection_action("move",direction*(10 if e.shift_pressed else 1))
 	elif work.tool=="Range" and e.keycode==KEY_C and not work.art.preview.is_empty():
 		comparing_by_key = not work.art.preview_hidden
 		work.show_original(true)

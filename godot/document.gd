@@ -52,6 +52,8 @@ static func valid(d) -> bool:
 	for it in d.items:
 		if not it is Dictionary or not valid_number(it.get("size"),1,340):
 			return false
+		if it.has("edit_group") and (not valid_number(it.edit_group,1,2147483647) or int(it.edit_group)!=it.edit_group):
+			return false
 		if it.get("layer") in ["rivers","paths"]:
 			if not valid_points(it.get("points")) or it.get("name","") != "":
 				return false
@@ -61,6 +63,8 @@ static func valid(d) -> bool:
 		if not valid_string(it.get("name"),60) or not valid_string(it.get("note"),4000) or it.has("points"):
 			return false
 		if it.get("layer") == "symbols":
+			if not valid_number(it.get("stamp_angle",0),-180,180) or not it.get("stamp_flip",false) is bool:
+				return false
 			if not valid_number(it.get("id"),0,15) or int(it.id) != it.id:
 				return false
 		elif it.get("layer") == "labels":

@@ -54,6 +54,11 @@ static func stamp_rect(it: Dictionary) -> Rect2:
 	dims *= float(it.size) / maxf(dims.x,dims.y)
 	return Rect2(Document.point(it)-dims/2,dims)
 
+static func stamp_bounds(it: Dictionary) -> Rect2:
+	var rect := stamp_rect(it)
+	var angle := deg_to_rad(it.get("stamp_angle",0))
+	return Transform2D(angle,Document.point(it))*Rect2(-rect.size/2,rect.size)
+
 func refresh():
 	material_paper.set_shader_parameter("show_land",not "land" in model.data.hidden)
 	labels.clear()
@@ -69,7 +74,7 @@ func refresh():
 		var text: String = it.name.to_upper() if region else it.name
 		var pos := Document.point(it)
 		if place:
-			pos.y += stamp_rect(it).size.y/2 + px*0.62
+			pos.y += stamp_bounds(it).size.y/2 + px*0.62
 		var dims := font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px)
 		var angle := deg_to_rad(it.get("angle",0))
 		var rect := Rect2(-dims/2,dims)
@@ -77,12 +82,12 @@ func refresh():
 			"rect":rect,"bounds":Transform2D(angle,pos)*rect,"base":rect.position + Vector2(0,font.get_ascent(px))}
 	queue_redraw()
 
-func hit(p: Vector2, padding := 5.0) -> int:
+func hit(p: Vector2, padding := 5.0, accept := Callable()) -> int:
 	var items: Array = model.data.items
 	var hidden: Array = model.data.hidden
 	if not "labels" in hidden:
 		for idx in range(items.size()-1,-1,-1):
-			if labels.has(idx) and not items[idx].layer in hidden:
+			if labels.has(idx) and not items[idx].layer in hidden and (not accept.is_valid() or accept.call(items[idx])):
 				var l: Dictionary = labels[idx]
 				if l.rect.grow(padding).has_point((p-l.center).rotated(-l.rot)):
 					return idx
@@ -91,10 +96,11 @@ func hit(p: Vector2, padding := 5.0) -> int:
 			continue
 		for idx in range(items.size()-1,-1,-1):
 			var it: Dictionary = items[idx]
-			if it.layer != layer:
+			if it.layer != layer or (accept.is_valid() and not accept.call(it)):
 				continue
 			if layer == "symbols":
-				if stamp_rect(it).grow(padding).has_point(p):
+				var local := (p-Document.point(it)).rotated(-deg_to_rad(it.get("stamp_angle",0)))
+				if stamp_rect(it).grow(padding).has_point(local+Document.point(it)):
 					return idx
 			elif Document.near_line(p,Document.line(it),padding+float(it.size)/2):
 				return idx
@@ -126,7 +132,13 @@ func draw_group(items: Array, layer: String):
 		if it.layer != layer:
 			continue
 		if layer == "symbols":
-			draw_texture_rect(stamp_textures[int(it.id)],stamp_rect(it),false)
+			var rect := stamp_rect(it)
+			if it.has("stamp_angle") or it.has("stamp_flip"):
+				draw_set_transform(Document.point(it),deg_to_rad(it.get("stamp_angle",0)),Vector2(-1 if it.get("stamp_flip",false) else 1,1))
+				draw_texture_rect(stamp_textures[int(it.id)],Rect2(-rect.size/2,rect.size),false)
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_texture_rect(stamp_textures[int(it.id)],rect,false)
 		else:
 			draw_route(it)
 

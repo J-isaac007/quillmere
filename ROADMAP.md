@@ -2,7 +2,7 @@
 
 **Product goal** — A first-time mapmaker can turn a sketch into a shareable fantasy map in ten minutes. An experienced cartographer can revise any detail without sacrificing the rest of the illustration.
 
-**Status** — 0.4 is in development. The first Windows build adds selective terrain previews to the existing dark editor. The 0.3 build remains available separately. Later milestones are proposals.
+**Status** — 0.4 is in development. The Windows build includes multi-object editing and selective terrain previews in the existing dark editor. The 0.3 build remains available separately. Later milestones are proposals.
 
 ## Release sequence
 
@@ -39,6 +39,10 @@ The design rule for assisted drawing is to make the result visible before commit
 Try [The Stormspine](examples/Stormspine.quill) or inspect the [range preview](examples/Range-preview.png).
 
 ## 0.4 · Make corrections easier
+
+**Selection and batch editing** — The [Select inspector](examples/Multiple-selection.png) now supports rectangle and lasso selection, adding and subtracting, type filters and selecting all visible matches. Move, nudge, duplicate, copy, paste, delete, align, scale, rotate, mirror, group, ungroup or change stacking order within a layer. Selection stays out of exports. Saved groups and symbol transforms use optional v1 fields.
+
+**Remaining selection work** — Last-stroke selection, cycling through overlapping objects, type-filtered erasing, building anchors and automatic depth sorting are still planned.
 
 **First development build** — Keep the original dark workspace. In the [Range inspector](examples/Range-variation.png), reroll forests or foothills independently, or keep peaks and passes while regenerating the surrounding terrain. Swap the last two previews or compare either with the underlying map. The inspector retains excluded counts and has a restore button when hidden.
 
