@@ -4,6 +4,8 @@ render_mode unshaded;
 uniform sampler2D grain : repeat_enable, filter_linear;
 uniform sampler2D coast_mask : filter_linear, repeat_disable;
 uniform bool show_land = true;
+uniform bool overlay_land = false;
+uniform float land_opacity = 1.0;
 
 // Sampling at several radii gives an ink outline and progressively lighter shallows.
 float ring(sampler2D mask, vec2 uv, vec2 r) {
@@ -34,6 +36,8 @@ void fragment() {
 	ground -= .16*(1.-coast);
 	vec3 color = mix(sea,ground,land);
 	float ink = smoothstep(.05,.3,abs(land-edge));
-	COLOR = vec4(mix(color, vec3(.29,.24,.16)+paper,ink),1.);
+	float coverage = max(max(land,edge),max(near_shore,max(coast,wet)));
+	float alpha = overlay_land ? (coverage > 0.0 ? land_opacity : 0.0) : 1.0;
+	COLOR = vec4(mix(color, vec3(.29,.24,.16)+paper,ink),alpha);
 }
 

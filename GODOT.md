@@ -25,10 +25,11 @@ The export preset expects the 4.8 stable x86-64 release template under `.build/`
 & $Godot --headless --path godot --quit-after 10 --script res://tests/range_test.gd
 & $Godot --path godot --resolution 1440x900 --quit-after 220 --script res://tests/editor_test.gd
 & $Godot --path godot --resolution 1280x800 --quit-after 240 --script res://tests/selection_test.gd
+& $Godot --path godot --resolution 1440x900 --quit-after 240 --script res://tests/layers_test.gd
 node tests/compatibility.cjs
 ```
 
-Look for a PASS line from **each** command and no script errors. The frame limit guards against a hung test. A zero exit code alone is insufficient. The two graphical tests use dedicated test drafts and write screenshots, sample projects and PNGs under `.build/`. Repeat at 950x670 to check smaller windows. The last command reads the projects with the legacy JavaScript reader and checks that a forest-only variation preserves every other item in order. The maximum allowed difference for non-integer values is 0.00000001 map units.
+Look for a PASS line from **each** command and no script errors. The frame limit guards against a hung test. A zero exit code alone is insufficient. The graphical tests use dedicated test drafts and write screenshots, sample projects and PNGs under `.build/`. Repeat at 950x670 to check smaller windows. The last command reads the projects with the legacy JavaScript reader and checks that extended object and layer fields survive parsing. The maximum allowed difference for non-integer values is 0.00000001 map units.
 
 ## Source guide
 
@@ -37,6 +38,7 @@ Look for a PASS line from **each** command and no script errors. The frame limit
 | `godot/editor.tscn`, `editor.gd` | Native shell, tool settings, inspector, atlas, keyboard commands, file dialogs and autosave |
 | `godot/workspace.gd` | Zoom and pan, pointer gestures, brush previews and off-screen PNG export |
 | `godot/selection.gd` | Region queries, selection filters, in-app clipboard, persistent groups and batch transforms |
+| `godot/layers.gd`, `godot/layer_panel.gd` | Layer stack validation, inherited settings, ordering, management controls and drawing destinations |
 | `godot/new_map.gd`, `godot/landmasses.gd` | Seeded starter coastlines with a live preview |
 | `godot/mountain_range.gd`, `godot/drainage.gd` | Sampled ridge geometry, low crossings, outward drainage, foothill and tree placement |
 | `godot/document.gd` | v1 validation, save and load, undo groups, bridge intersections and forest placement |

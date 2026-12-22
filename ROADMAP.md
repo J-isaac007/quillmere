@@ -2,7 +2,7 @@
 
 **Product goal** — A first-time mapmaker can turn a sketch into a shareable fantasy map in ten minutes. An experienced cartographer can revise any detail without sacrificing the rest of the illustration.
 
-**Status** — 0.4 is in development. The Windows build includes multi-object editing and selective terrain previews in the existing dark editor. The 0.3 build remains available separately. Later milestones are proposals.
+**Status** — 0.4 is in development. The Windows build includes layer management, multi-object editing and selective terrain previews in the existing dark editor. The 0.3 build remains available separately. Later milestones are proposals.
 
 ## Release sequence
 
@@ -39,6 +39,8 @@ The design rule for assisted drawing is to make the result visible before commit
 Try [The Stormspine](examples/Stormspine.quill) or inspect the [range preview](examples/Range-preview.png).
 
 ## 0.4 · Make corrections easier
+
+**Layer management** — The [layer manager](examples/Layer-manager.png) adds custom drawing layers, nested folders, visibility, locking, opacity, order, solo view, drawing destinations and selection transfers. Older v1 maps use their original five layers. The terrain mask stays on Land, and the compass remains an independent overlay.
 
 **Selection and batch editing** — The [Select inspector](examples/Multiple-selection.png) now supports rectangle and lasso selection, adding and subtracting, type filters and selecting all visible matches. Move, nudge, duplicate, copy, paste, delete, align, scale, rotate, mirror, group, ungroup or change stacking order within a layer. Selection stays out of exports. Saved groups and symbol transforms use optional v1 fields.
 

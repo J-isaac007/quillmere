@@ -25,6 +25,7 @@ func create_panel(editor):
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.material = editor.work.art.material_paper.duplicate()
 	preview.material.set_shader_parameter("show_land",true)
+	preview.material.set_shader_parameter("overlay_land",false)
 	preview.material.set_shader_parameter("coast_mask",coast.texture)
 	column.add_child(preview)
 	var row = editor.stack(column,false)

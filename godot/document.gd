@@ -1,7 +1,8 @@
 extends RefCounted
 
 const Land = preload("res://land.gd")
-const LAYERS = ["labels", "symbols", "paths", "rivers", "land"]
+const Layers = preload("res://layers.gd")
+const LAYERS = Layers.BUILTINS
 const PAGE = Rect2(0, 0, 1400, 1050)
 const HISTORY = 60
 var land := Land.new()
@@ -36,6 +37,8 @@ static func valid(d) -> bool:
 	for key in d.hidden:
 		if not key in LAYERS:
 			return false
+	if not Layers.valid(d):
+		return false
 	var work := 0.0
 	for t in d.terrain:
 		if not t is Dictionary or not valid_points(t.get("points")) or not t.get("erase") is bool:

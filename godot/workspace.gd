@@ -4,6 +4,8 @@ const Document = preload("res://document.gd")
 const Art = preload("res://illustration.gd")
 const Mountains = preload("res://mountain_range.gd")
 const Selection = preload("res://selection.gd")
+const Layers = Document.Layers
+var destination := ""
 signal selection_changed
 signal range_updated
 signal changed(before: Dictionary, message: String)
@@ -92,6 +94,8 @@ func choose(next: String, idx := -1):
 	if tool == "Range" and next != "Range":
 		discard_range()
 	tool = next
+	if idx>=0 and not art.stack.editable(Layers.owner(model.data.items[idx])):
+		idx = -1
 	selection.reset(idx)
 	if next!="Select" or idx>=0:
 		selection.filter = 0
@@ -147,14 +151,16 @@ func show_original(on: bool):
 	if art.preview.is_empty() or art.preview_hidden == on:
 		return
 	art.preview_hidden = on
-	art.queue_redraw()
+	art.redraw_layers()
 	overlay.queue_redraw()
 	range_updated.emit()
 
 func update_preview():
 	art.preview_hidden = false
 	art.preview = range_plan.items(extras) if not range_stroke.is_empty() else []
-	art.queue_redraw()
+	for item in art.preview:
+		Layers.assign(item,destination)
+	art.redraw_layers()
 	overlay.queue_redraw()
 	range_updated.emit()
 
@@ -166,10 +172,12 @@ func discard_range():
 func apply_range():
 	if down or art.preview.is_empty() or art.preview_hidden:
 		return
+	for item in art.preview:
+		if not art.stack.editable(Layers.owner(item)):
+			changed.emit(model.data,"Show and unlock the destination layers before applying.")
+			return
 	var prior := model.data.duplicate(true)
 	var total := art.preview.size()
-	for item in art.preview:
-		model.data.hidden.erase(item.layer)
 	model.data.items.append_array(art.preview)
 	if not Document.valid(model.data) or JSON.stringify(model.data,"",false,true).to_utf8_buffer().size()>12000000:
 		model.data = prior
@@ -357,7 +365,23 @@ func cancel_selection_drag():
 	selection.outline.clear()
 	selection_updated()
 
+func target(kind: String) -> String:
+	return destination if destination!="" and kind!="land" else kind
+
+func put_new_items(first: int):
+	for i in range(first,model.data.items.size()):
+		var item: Dictionary = model.data.items[i]
+		Layers.assign(item,destination)
+		if art.stack.solo=="":
+			model.data.hidden.erase(Layers.owner(item))
+
 func begin(p: Vector2, additive := false, subtract := false, force_area := false):
+	if tool in ["Land","Symbols","Forest","Labels","Paths","Rivers","Range"]:
+		var kind := "symbols" if tool in ["Range","Forest"] else tool.to_lower()
+		var key := target(kind)
+		if not art.stack.can_paint(key) or (tool=="Range" and not art.stack.editable(key)):
+			changed.emit(model.data,"Show and unlock "+art.stack.rows[key].title+" before drawing.")
+			return
 	if edit_bends and not (additive or subtract or force_area):
 		dragged_bend = nearest_bend(p)
 		if dragged_bend >= 0:
@@ -371,7 +395,7 @@ func begin(p: Vector2, additive := false, subtract := false, force_area := false
 		if art.preview_hidden:
 			show_original(false)
 			return
-		if "land" in model.data.hidden:
+		if art.stack.alpha.land==0:
 			changed.emit(model.data,"Show Land before drawing a mountain range.")
 			return
 		discard_range()
@@ -403,15 +427,16 @@ func begin(p: Vector2, additive := false, subtract := false, force_area := false
 	last = p
 	before = model.data.duplicate(true)
 	if tool in ["Land","Paths","Rivers"]:
-		model.data.hidden.erase(tool.to_lower())
+		if art.stack.solo=="":
+			model.data.hidden.erase(target(tool.to_lower()))
 		pending = {"size":sizes[tool],"points":[p.x,p.y]}
 		if tool == "Land":
 			pending.merge({"seed":rng.randi(),"erase":lower})
 		else:
 			pending.merge({"layer":tool.to_lower(),"style":"river" if tool=="Rivers" else path_style})
 	elif tool=="Symbols":
-		model.data.hidden.erase("symbols")
 		model.stamp(symbol,p,sizes.Symbols)
+		put_new_items(model.data.items.size()-1)
 		refresh()
 	elif tool=="Forest":
 		model.prepare_forest(label_bounds())
@@ -423,7 +448,7 @@ func begin(p: Vector2, additive := false, subtract := false, force_area := false
 func plant(p: Vector2):
 	var added := model.plant(p,sizes.Forest/2.0,density,trees,rng)
 	if added:
-		model.data.hidden.erase("symbols")
+		put_new_items(model.data.items.size()-added)
 		planted += added
 		refresh()
 
@@ -456,6 +481,7 @@ func update_stroke(p: Vector2):
 				plant(last)
 			else:
 				model.stamp(symbol,last,rng.randf_range(0.72,1.18)*sizes.Symbols)
+				put_new_items(model.data.items.size()-1)
 				refresh()
 	elif not pending.is_empty() and last.distance_to(p) >= 2.5:
 		pending.points.append_array([p.x,p.y])
@@ -484,11 +510,15 @@ func finish():
 			model.land.paint(pending)
 			model.land.texture.update(model.land.image)
 		elif pending.points.size() > 2:
+			var first: int = model.data.items.size()
 			model.data.items.append(pending)
-			if tool=="Paths" and auto_bridge:
+			if tool=="Paths" and auto_bridge and art.stack.can_paint(target("symbols")):
 				var count := model.add_bridges(pending)
 				if count:
 					message = "Added %d bridge%s" % [count, "" if count==1 else "s"]
+			if destination!="" or art.stack.solo!="":
+				model.data.hidden = before.hidden.duplicate()
+			put_new_items(first)
 		else:
 			model.data.hidden = before.hidden.duplicate()
 		pending = {}

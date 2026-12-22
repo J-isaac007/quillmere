@@ -43,3 +43,8 @@ assert.equal(multi.items[5].edit_group,multi.items[8].edit_group);
 assert.equal(multi.items[5].stamp_angle,-15);
 assert.equal(multi.items[5].stamp_flip,true);
 console.log('PASS: v1 reader accepted grouped items and kept the optional stamp transforms.');
+const layered = parse(read('.build/custom-layers.quill'));
+assert.equal(layered.items[0].paint_layer,layered.items[2].paint_layer);
+assert.ok(layered.layer_stack.some(row => row.key === layered.items[0].paint_layer && row.title === 'Trade routes'));
+assert.ok(layered.layer_stack.some(row => row.key === 'rivers' && row.opacity === 50 && row.locked));
+console.log('PASS: v1 reader retained custom layer references and settings.');

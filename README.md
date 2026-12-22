@@ -12,6 +12,18 @@ Launch [Quillmere 0.4 for Windows](dist/Godot/Quillmere-0.4-dev.exe) after build
 
 The first launch opens **The Elden Isles**. Click **Atlas**, search for “salt” and choose Westhaven. Edit the town's history, drag the village to another part of the coast, then press **F** to see the whole map.
 
+## Organize the map with layers
+
+Open **Layers → Manage** in the right sidebar. [See the layer manager](examples/Layer-manager.png). The list runs from front to back. The topmost unlocked mark under the pointer wins when two objects overlap.
+
+1. Choose **Layer** to create a named layer. Use **Draw on** to send new stamps, forests, paths, rivers, labels and range proposals there. **By tool type** resumes the built-in destinations. The land brush always paints the shared Land mask.
+2. To reorganize existing objects, select them with **V**, open **Manage**, select a custom layer and click **Move here**. Select a built-in object layer and choose **Reset by type** to return each selected object to its original category.
+3. Create a **Folder**, then select a layer and set its **Folder** menu. Folders can nest. The up and down arrows reorder siblings, including entire folders. The pencil renames the selected row. Removing a folder keeps its children. Only empty custom layers can be removed.
+4. Use the eye to hide a layer or folder and the padlock to protect its artwork. Locked objects remain visible and export normally. Hidden, fully transparent and locked objects are skipped by selection and erasing. A folder lock protects every descendant.
+5. Drag **Opacity** to fade a layer. Folder percentages multiply into each child, so a 50% folder containing an 80% layer displays that layer at 40%. **Solo** isolates a layer or folder. **End solo** restores the visibility settings. PNG export uses the current view, including solo isolation.
+
+Layer names, order, folders, locks, opacity, solo state and object assignments are stored in the project. The drawing destination is a workspace setting. Use the current Godot build to preserve the intended appearance. Earlier editors understand the underlying v1 objects but ignore the extended layer controls.
+
 ## Select and edit multiple objects in 0.4
 
 Press **V** and choose **Rectangle** or **Lasso**. Drag from empty space, or hold **Ctrl** to start over artwork. The lasso closes when you release. Include the center of each symbol or label. Crossing a road or river selects the entire line. Land strokes and the compass stay outside the selection.
@@ -45,7 +57,7 @@ Selective changes are available during preview. Applying a range creates indepen
 1. Choose **New map** from the map title menu. Keep **Island**, choose **Archipelago**, or start with **Blank ocean** and paint land. Reuse an island seed to get the same coastline in this build.
 2. Press **M** and drag a ridge across open land. Try a stroke about half the width of the island. Adjust **Peak size** or choose **New variation** to reroll the preview.
 3. Toggle **Foothills**, **Rivers**, **Forests** and **Passes**. Each switch filters the same proposal, preserving the positions of the other features. Short or crowded strokes may leave some counts at zero. Passes appear as dotted trails.
-4. Press **Enter** to place the range or **Esc** to discard it. Drawing again or changing tools discards the previous preview. Only applied features appear in saved projects and exported images. Applying shows any hidden layers used by the generated items. **Ctrl Z** removes the whole range in one step.
+4. Press **Enter** to place the range or **Esc** to discard it. Drawing again or changing tools discards the previous preview. Only applied features appear in saved projects and exported images. Show and unlock the layers needed by the proposal before applying. **Ctrl Z** removes the whole range in one step.
 5. Press **V** and select a river or pass. Turn on **Edit bends** to drag handles, double-click a segment to insert a point or right-click a handle to remove one. Zoom in to separate nearby handles. Turn off **Edit bends** to move the whole line.
 
 The generator uses map geometry and distance to open water, river lines and sheet edges. It doesn't calculate elevation or simulate rainfall. Passes reserve gaps between peaks, so a gap may remain after turning the dotted trail off. Applied features become editable objects. There is no live link to the original ridge.
@@ -63,7 +75,7 @@ Open [The Stormspine](examples/Stormspine.quill) from **Open project** to explor
 
 **Saved locally** refers to one automatic draft on this device. Use **Save** to write a separate editable `.quill` project. The map title menu includes **Open project** and **Load example**. Projects include all notes in plain text. Share the PNG to keep notes private. Undo history only lasts for the current session.
 
-Hold **Space** and drag to pan. Scroll to zoom. Press **?** for shortcuts. The initial release uses one landscape sheet size, one paper style, five fixed layers and 16 built-in stamps.
+Hold **Space** and drag to pan. Scroll to zoom. Press **?** for shortcuts. The editor uses one landscape sheet size, one paper style, five built-in layers and 16 built-in stamps. A project supports up to 96 layer and folder entries in total.
 
 ## Original Electron version
 

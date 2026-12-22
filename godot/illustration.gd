@@ -12,6 +12,14 @@ const CELLS = [
 	Rect2(0,630,312,278),Rect2(360,621,219,299),Rect2(622,634,315,274),Rect2(939,627,315,289),
 	Rect2(4,942,307,312),Rect2(318,923,301,331),Rect2(624,1050,322,182),Rect2(955,925,299,329)
 ]
+const Layers = Document.Layers
+var stack: Layers
+var planes := {}
+var images := {}
+var lettering := {}
+var groups := {}
+var ground := Sprite2D.new()
+var compass_plane := Node2D.new()
 var model: Document
 var preview: Array = []
 var preview_hidden := false
@@ -39,14 +47,21 @@ func init(document: Document):
 	material_paper.shader = preload("res://paper.gdshader")
 	material_paper.set_shader_parameter("grain",grain)
 	material_paper.set_shader_parameter("coast_mask",model.land.texture)
-	var ground := Sprite2D.new()
+	var sea := Sprite2D.new()
+	sea.texture = model.land.texture
+	sea.centered = false
+	sea.scale = Vector2.ONE / Document.Land.SCALE
+	sea.material = material_paper.duplicate()
+	sea.material.set_shader_parameter("show_land",false)
+	add_child(sea)
+	material_paper.set_shader_parameter("overlay_land",true)
 	ground.name = "PaintedCoast"
 	ground.texture = model.land.texture
 	ground.centered = false
 	ground.scale = Vector2.ONE / Document.Land.SCALE
-	ground.show_behind_parent = true
 	ground.material = material_paper
-	add_child(ground)
+	add_child(compass_plane)
+	compass_plane.draw.connect(compass)
 	refresh()
 
 static func stamp_rect(it: Dictionary) -> Rect2:
@@ -60,12 +75,18 @@ static func stamp_bounds(it: Dictionary) -> Rect2:
 	return Transform2D(angle,Document.point(it))*Rect2(-rect.size/2,rect.size)
 
 func refresh():
-	material_paper.set_shader_parameter("show_land",not "land" in model.data.hidden)
+	refresh_stack()
 	labels.clear()
 	for idx in model.data.items.size():
 		var it: Dictionary = model.data.items[idx]
+		var key := Layers.owner(it)
+		if it.layer!="labels":
+			images[key].append(idx)
 		if it.get("name","") == "":
 			continue
+		var text_layer: String = it.get("paint_layer","labels")
+		if stack.alpha[key]>0:
+			lettering[text_layer].append(idx)
 		var place: bool = it.layer == "symbols"
 		var region: bool = it.get("style") == "region" or (place and it.id == 0)
 		var water: bool = it.get("style") == "sea"
@@ -80,25 +101,76 @@ func refresh():
 		var rect := Rect2(-dims/2,dims)
 		labels[idx] = {"center":pos,"rot":angle,"font":font,"px":px,"text":text,"water":water,
 			"rect":rect,"bounds":Transform2D(angle,pos)*rect,"base":rect.position + Vector2(0,font.get_ascent(px))}
-	queue_redraw()
+	redraw_layers()
+	compass_plane.visible = model.data.compass
+	compass_plane.queue_redraw()
+
+func redraw_layers():
+	for plane in planes.values():
+		plane.queue_redraw()
+
+func refresh_stack():
+	stack = Layers.new(model.data)
+	var order := stack.leaves.duplicate()
+	order.reverse()
+	for key in planes.keys():
+		if not stack.rows.has(key):
+			groups[key].queue_free()
+			groups[key].visible = false
+			groups.erase(key)
+			planes.erase(key)
+			images.erase(key)
+			lettering.erase(key)
+	for key in order:
+		images[key] = []
+		lettering[key] = []
+		var opacity: float = stack.alpha[key]
+		if key=="land":
+			if not ground.get_parent(): add_child(ground)
+			ground.visible = opacity>0
+			material_paper.set_shader_parameter("land_opacity",opacity)
+			move_child(ground,-1)
+			continue
+		# Composite a translucent layer as a unit so overlapping strokes
+		# have the same opacity as the rest of the layer.
+		var translucent := opacity>0 and opacity<1
+		if not planes.has(key) or (groups[key] is CanvasGroup)!=translucent:
+			if planes.has(key):
+				groups[key].visible = false
+				groups[key].queue_free()
+			var parent: Node2D = CanvasGroup.new() if translucent else Node2D.new()
+			var plane := Node2D.new()
+			add_child(parent)
+			parent.add_child(plane)
+			plane.draw.connect(draw_plane.bind(plane,key))
+			planes[key] = plane
+			groups[key] = parent
+		var group: Node2D = groups[key]
+		group.visible = opacity>0
+		group.self_modulate.a = opacity
+		move_child(group,-1)
+	move_child(compass_plane,-1)
 
 func hit(p: Vector2, padding := 5.0, accept := Callable()) -> int:
 	var items: Array = model.data.items
-	var hidden: Array = model.data.hidden
-	if not "labels" in hidden:
-		for idx in range(items.size()-1,-1,-1):
-			if labels.has(idx) and not items[idx].layer in hidden and (not accept.is_valid() or accept.call(items[idx])):
-				var l: Dictionary = labels[idx]
-				if l.rect.grow(padding).has_point((p-l.center).rotated(-l.rot)):
-					return idx
-	for layer in ["symbols","paths","rivers"]:
-		if layer in hidden:
+	for key in stack.leaves:
+		if not stack.editable(key):
 			continue
-		for idx in range(items.size()-1,-1,-1):
-			var it: Dictionary = items[idx]
-			if it.layer != layer or (accept.is_valid() and not accept.call(it)):
+		var texts: Array = lettering[key]
+		for j in range(texts.size()-1,-1,-1):
+			var idx: int = texts[j]
+			if not stack.editable(Layers.owner(items[idx])) or (accept.is_valid() and not accept.call(items[idx])):
 				continue
-			if layer == "symbols":
+			var l: Dictionary = labels[idx]
+			if l.rect.grow(padding).has_point((p-l.center).rotated(-l.rot)):
+				return idx
+		var marks: Array = images[key]
+		for j in range(marks.size()-1,-1,-1):
+			var idx: int = marks[j]
+			var it: Dictionary = items[idx]
+			if accept.is_valid() and not accept.call(it):
+				continue
+			if it.layer == "symbols":
 				var local := (p-Document.point(it)).rotated(-deg_to_rad(it.get("stamp_angle",0)))
 				if stamp_rect(it).grow(padding).has_point(local+Document.point(it)):
 					return idx
@@ -106,51 +178,41 @@ func hit(p: Vector2, padding := 5.0, accept := Callable()) -> int:
 				return idx
 	return -1
 
-func _draw():
-	if not model:
-		return
-	var hidden: Array = model.data.hidden
-	for layer in ["rivers","paths","symbols"]:
-		if layer not in hidden:
-			draw_group(model.data.items,layer)
-		if not preview_hidden:
-			draw_group(preview,layer)
-	if not "labels" in hidden:
-		for idx in labels:
-			if model.data.items[idx].layer in hidden:
-				continue
-			var l: Dictionary = labels[idx]
-			draw_set_transform(l.center,l.rot)
-			draw_string_outline(l.font,l.base,l.text,HORIZONTAL_ALIGNMENT_LEFT,-1,l.px,maxi(4,l.px/5),Color("b6d1cd") if l.water else Color("f6e4b9"))
-			draw_string(l.font,l.base,l.text,HORIZONTAL_ALIGNMENT_LEFT,-1,l.px,Color("203f50") if l.water else Color("39291f"))
-		draw_set_transform(Vector2.ZERO)
-	if model.data.compass:
-		compass()
+func draw_plane(canvas: Node2D, key: String):
+	for idx in images[key]:
+		draw_mark(canvas,model.data.items[idx])
+	if not preview_hidden:
+		for it in preview:
+			if Layers.owner(it)==key:
+				draw_mark(canvas,it)
+	for idx in lettering[key]:
+		var l: Dictionary = labels[idx]
+		canvas.draw_set_transform(l.center,l.rot)
+		canvas.draw_string_outline(l.font,l.base,l.text,HORIZONTAL_ALIGNMENT_LEFT,-1,l.px,maxi(4,l.px/5),Color("b6d1cd") if l.water else Color("f6e4b9"))
+		canvas.draw_string(l.font,l.base,l.text,HORIZONTAL_ALIGNMENT_LEFT,-1,l.px,Color("203f50") if l.water else Color("39291f"))
+	canvas.draw_set_transform(Vector2.ZERO)
 
-func draw_group(items: Array, layer: String):
-	for it in items:
-		if it.layer != layer:
-			continue
-		if layer == "symbols":
-			var rect := stamp_rect(it)
-			if it.has("stamp_angle") or it.has("stamp_flip"):
-				draw_set_transform(Document.point(it),deg_to_rad(it.get("stamp_angle",0)),Vector2(-1 if it.get("stamp_flip",false) else 1,1))
-				draw_texture_rect(stamp_textures[int(it.id)],Rect2(-rect.size/2,rect.size),false)
-				draw_set_transform(Vector2.ZERO)
-			else:
-				draw_texture_rect(stamp_textures[int(it.id)],rect,false)
+func draw_mark(canvas: Node2D, it: Dictionary):
+	if it.layer == "symbols":
+		var rect := stamp_rect(it)
+		if it.has("stamp_angle") or it.has("stamp_flip"):
+			canvas.draw_set_transform(Document.point(it),deg_to_rad(it.get("stamp_angle",0)),Vector2(-1 if it.get("stamp_flip",false) else 1,1))
+			canvas.draw_texture_rect(stamp_textures[int(it.id)],Rect2(-rect.size/2,rect.size),false)
+			canvas.draw_set_transform(Vector2.ZERO)
 		else:
-			draw_route(it)
+			canvas.draw_texture_rect(stamp_textures[int(it.id)],rect,false)
+	else:
+		draw_route(canvas,it)
 
-func draw_route(it: Dictionary):
+func draw_route(canvas: Node2D, it: Dictionary):
 	var points := Document.line(it)
 	if points.size() < 2:
 		return
 	var river: bool = it.layer == "rivers"
 	var width := float(it.size)
-	draw_polyline(points,Color("527472") if river else Color("fff1bd88"),width+1.8,true)
+	canvas.draw_polyline(points,Color("527472") if river else Color("fff1bd88"),width+1.8,true)
 	if river or it.get("style") == "solid":
-		draw_polyline(points,Color("81bac1") if river else Color("974422"),width,true)
+		canvas.draw_polyline(points,Color("81bac1") if river else Color("974422"),width,true)
 		return
 	var dotted: bool = it.get("style") == "trail"
 	var interval := width * (2.4 if dotted else 4.6)
@@ -162,33 +224,34 @@ func draw_route(it: Dictionary):
 		while next < length:
 			var p := origin + dir * next
 			if dotted:
-				draw_circle(p,width/2,Color("623b21"),true,-1,true)
+				canvas.draw_circle(p,width/2,Color("623b21"),true,-1,true)
 			else:
-				draw_line(p,p+dir*width*2.5,Color("974422"),width,true)
+				canvas.draw_line(p,p+dir*width*2.5,Color("974422"),width,true)
 			next += interval
 		next -= length
 
 func compass():
+	var canvas := compass_plane
 	var ink := Color("273e40")
 	var cream := Color("f8e7bc")
 	var center := Vector2(1197,871)
 	for r in [51,48,43,28]:
-		draw_circle(center,r,ink,false,1.3,true)
+		canvas.draw_circle(center,r,ink,false,1.3,true)
 	for i in 64:
 		var v := Vector2.UP.rotated(i*TAU/64)
-		draw_line(center+v*48,center+v*(41 if i%4==0 else 44),ink,1,true)
+		canvas.draw_line(center+v*48,center+v*(41 if i%4==0 else 44),ink,1,true)
 	for i in [1,3,5,7,0,2,4,6]:
 		var v := Vector2.UP.rotated(i*PI/4)
 		var tip := center+v*(55 if i%2 else 76)
 		for signum in [-1,1]:
 			var side: Vector2 = center+(v+v.orthogonal()*signum)*(7 if i%2 else 11)
-			draw_colored_polygon(PackedVector2Array([center,tip,side]),ink if signum==1 else cream)
-			draw_polyline(PackedVector2Array([tip,side,center]),ink,1.2,true)
+			canvas.draw_colored_polygon(PackedVector2Array([center,tip,side]),ink if signum==1 else cream)
+			canvas.draw_polyline(PackedVector2Array([tip,side,center]),ink,1.2,true)
 		if i%2==0:
 			var letter: String = ["N","E","S","W"][i/2]
-			draw_string(TITLE,center+v*90+Vector2(-13,6),letter,HORIZONTAL_ALIGNMENT_CENTER,26,18,ink)
-	draw_circle(center,8,ink)
-	draw_circle(center,6,cream)
-	draw_circle(center,4,ink)
+			canvas.draw_string(TITLE,center+v*90+Vector2(-13,6),letter,HORIZONTAL_ALIGNMENT_CENTER,26,18,ink)
+	canvas.draw_circle(center,8,ink)
+	canvas.draw_circle(center,6,cream)
+	canvas.draw_circle(center,4,ink)
 
 

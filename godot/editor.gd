@@ -13,7 +13,7 @@ const SURFACE := Color("292f39")
 const ACTIVE := Color("42392d")
 const TOOLS := {"Select":"mouse-pointer-2","Pan":"hand","Land":"map","Range":"mountain-snow","Rivers":"waves","Paths":"route","Forest":"trees","Symbols":"castle","Labels":"type","Eraser":"eraser"}
 const KEYS := [KEY_V,KEY_H,KEY_L,KEY_M,KEY_R,KEY_P,KEY_B,KEY_S,KEY_T,KEY_E]
-const LAYER_ICONS := ["type","castle","route","waves","mountain-snow"]
+const Layers = Document.Layers
 const SAVE := "user://draft.quill"
 var model := Document.new()
 var work := Workspace.new()
@@ -26,14 +26,13 @@ var rail := {}
 var sidebar: VBoxContainer
 var inspector: VBoxContainer
 var heading: Label
-var layer_list: VBoxContainer
+var layer_panel := preload("res://layer_panel.gd").new()
 var hint: Label
 var dialog: FileDialog
 var draft_path := SAVE
 var category := 0
 var filter := ""
 var symbol_grid: GridContainer
-var layer_buttons: Array[Button] = []
 var active_field: Control
 var edit_start := {}
 var export_factor := 2
@@ -227,27 +226,17 @@ func toolbar(parent: Node):
 func build_sidebar(parent: Node):
 	sidebar = stack(parent,true,10)
 	sidebar.custom_minimum_size.x = 292
+	var compact := stack(sidebar,true,10,true)
 	var margin := MarginContainer.new()
 	for key in ["margin_left","margin_right","margin_top"]:
 		margin.add_theme_constant_override(key,15)
-	add(sidebar,margin,true)
+	add(compact,margin,true)
 	var section := stack(margin,true,12)
 	var row := stack(section,false)
 	heading = label(row,"",18,LIGHT,true)
 	button(row,"","panel-right-close",toggle_sidebar,"Hide inspector (Tab)")
 	inspector = stack(section,true,12,true)
-	add(sidebar,HSeparator.new())
-	var layers := button(sidebar,"Layers","layers",func(): layer_list.visible = not layer_list.visible)
-	layers.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	layer_list = stack(sidebar,true,0)
-	layer_list.visible = get_window().size.y > 770
-	for i in Document.LAYERS.size():
-		var key: String = Document.LAYERS[i]
-		var layer := stack(layer_list,false)
-		var title_button := button(layer,key.capitalize(),LAYER_ICONS[i],toggle_layer.bind(key))
-		title_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		title_button.size_flags_horizontal = SIZE_EXPAND_FILL
-		layer_buttons.append(button(layer,"","eye",toggle_layer.bind(key),"Toggle "+key))
+	layer_panel.mount(self,sidebar,compact)
 
 func toggle_sidebar():
 	sidebar.visible = not sidebar.visible
@@ -257,6 +246,7 @@ func choose(next: String, idx := -1):
 	if work.down:
 		return
 	end_field()
+	layer_panel.close()
 	work.choose(next,idx)
 	for key in rail:
 		set_active(rail[key],key==next)
@@ -381,8 +371,9 @@ func refresh_range():
 		hint.text = "   "+range_vary.tooltip_text
 	if valid:
 		for item in work.art.preview:
-			if item.layer in model.data.hidden:
-				hint.text = "   Applying will show the hidden layers used by this range. Press Esc to discard."
+			if not work.art.stack.editable(Layers.owner(item)):
+				range_apply.disabled = true
+				hint.text = "   Show and unlock "+work.art.stack.rows[Layers.owner(item)].title+" to apply this range."
 				break
 
 func slider(parent: Node, caption: String, value: float, low: float, high: float, callback: Callable, unit := " px") -> HSlider:
@@ -527,9 +518,14 @@ func render_entries(term: String, entries: VBoxContainer):
 
 func show_place(index: int):
 	var previous := model.data.duplicate(true)
-	model.data.hidden.erase(model.data.items[index].layer)
-	model.data.hidden.erase("labels")
+	var key := Layers.owner(model.data.items[index])
+	if work.art.stack.solo=="":
+		model.data.hidden.erase(key)
+		if key in Document.LAYERS: model.data.hidden.erase("labels")
 	commit(previous)
+	if not work.art.stack.editable(key):
+		hint.text = "   Show and unlock "+work.art.stack.rows[key].title+" to edit this place."
+		return
 	work.locate(index)
 
 func begin_field(control: Control):
@@ -553,6 +549,7 @@ func field_changed(item: Dictionary, control: Control, prop: String):
 	work.refresh()
 
 func rebuild_selection():
+	if layer_panel.view.visible: layer_panel.refresh()
 	end_field()
 	clear(inspector)
 	selection_panel()
@@ -591,6 +588,15 @@ func selection_action(action: String, delta := Vector2.ZERO):
 	var candidate := model.data.duplicate(true)
 	var old_ids := sel.ids.duplicate()
 	sel.edit(candidate,action,delta)
+	if action=="paste":
+		for idx in sel.ids:
+			var item: Dictionary = candidate.items[idx]
+			if work.destination!="" or not work.art.stack.custom(item.get("paint_layer","")):
+				Layers.assign(item,work.destination)
+			if not work.art.stack.editable(Layers.owner(item)):
+				sel.ids = old_ids
+				hint.text = "   Choose a visible, unlocked layer for pasting."
+				return
 	if not Document.valid(candidate) or JSON.stringify(candidate,"",false,true).to_utf8_buffer().size()>12000000:
 		sel.ids = old_ids
 		hint.text = "   Edit exceeds project limits. Try a smaller selection."
@@ -746,26 +752,15 @@ func remove_selected():
 	selection_action("delete")
 
 func toggle_layer(key: String):
-	end_field()
-	if key=="land" and work.tool=="Range":
-		work.discard_range()
-	var prior := model.data.duplicate(true)
-	if key in model.data.hidden:
-		model.data.hidden.erase(key)
-	else:
-		model.data.hidden.append(key)
-	if not work.selection.ids.is_empty():
-		choose("Select")
-	commit(prior)
+	layer_panel.change(key,"visibility")
 
 func sync():
 	title.text = model.data.name
 	get_window().title = model.data.name+" · Quillmere"
 	back.disabled = model.undo.is_empty()
 	forward.disabled = model.redo.is_empty()
-	for i in layer_buttons.size():
-		layer_buttons[i].icon = icon("eye-off" if Document.LAYERS[i] in model.data.hidden else "eye")
 	work.refresh()
+	layer_panel.refresh()
 
 func commit(prior: Dictionary, message := ""):
 	if model.commit(prior):
@@ -793,14 +788,18 @@ func history(reverse: bool):
 		return
 	if work.down or not model.history(reverse):
 		return
+	var managing := layer_panel.view.visible
 	choose(work.tool)
 	sync()
+	if managing: layer_panel.open()
 	autosave.start()
 
 func replace(doc: Dictionary):
 	end_field()
 	var prior := model.data
 	model.replace(doc)
+	work.destination = ""
+	layer_panel.collapsed.clear()
 	choose("Symbols" if doc.items.size() else "Land")
 	commit(prior)
 	work.fit()
@@ -829,8 +828,9 @@ func ask(caption: String, value: String, action: Callable):
 func new_label(p: Vector2):
 	ask("Add label","",func(text):
 		var prev := model.data.duplicate(true)
-		model.data.hidden.erase("labels")
+		if not work.art.stack.can_paint(work.target("labels")): return
 		model.data.items.append({"layer":"labels","size":work.sizes.Labels,"name":text,"x":p.x,"y":p.y,"style":work.label_style,"angle":0,"note":""})
+		work.put_new_items(model.data.items.size()-1)
 		commit(prev)
 		choose("Select",model.data.items.size()-1))
 
@@ -963,7 +963,9 @@ func _input(e: InputEvent):
 			KEY_F: work.fit()
 			KEY_A: choose("Atlas")
 			KEY_TAB: toggle_sidebar()
-			KEY_ESCAPE: choose("Select")
+			KEY_ESCAPE:
+				if layer_panel.view.visible: layer_panel.close()
+				else: choose("Select")
 			KEY_DELETE: remove_selected()
 			KEY_SLASH: help()
 			_: return

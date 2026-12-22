@@ -31,6 +31,7 @@ func combine(doc: Dictionary, hits: Array, operation: Mode):
 	if operation!=Mode.REPLACE:
 		for idx in ids:
 			result[idx] = true
+	var layers := Document.Layers.new(doc)
 	var groups := {}
 	for idx in hits:
 		var item: Dictionary = doc.items[idx]
@@ -39,7 +40,7 @@ func combine(doc: Dictionary, hits: Array, operation: Mode):
 	if not groups.is_empty():
 		for i in doc.items.size():
 			var it: Dictionary = doc.items[i]
-			if groups.has(it.get("edit_group")) and it.layer not in doc.hidden and matches(it):
+			if groups.has(it.get("edit_group")) and layers.editable(Document.Layers.owner(it)) and matches(it):
 				hits.append(i)
 	for idx in hits:
 		if operation==Mode.SUBTRACT:
@@ -50,10 +51,11 @@ func combine(doc: Dictionary, hits: Array, operation: Mode):
 	ids.sort()
 
 func all_visible(doc: Dictionary):
+	var layers := Document.Layers.new(doc)
 	ids.clear()
 	for i in doc.items.size():
 		var it: Dictionary = doc.items[i]
-		if it.layer not in doc.hidden and matches(it):
+		if layers.editable(Document.Layers.owner(it)) and matches(it):
 			ids.append(i)
 
 func trace(p: Vector2, step: float):
@@ -92,6 +94,7 @@ static func crosses(path: PackedVector2Array, poly: PackedVector2Array, area: Re
 	return false
 
 func resolve(doc: Dictionary, threshold: float):
+	var layers := Document.Layers.new(doc)
 	var poly := polygon()
 	var area := bounds(poly)
 	var hits := []
@@ -101,7 +104,7 @@ func resolve(doc: Dictionary, threshold: float):
 	else:
 		for i in doc.items.size():
 			var it: Dictionary = doc.items[i]
-			if it.layer in doc.hidden or not matches(it):
+			if not layers.editable(Document.Layers.owner(it)) or not matches(it):
 				continue
 			if it.has("points"):
 				if crosses(Document.line(it),poly,area):
@@ -170,7 +173,6 @@ func insert(doc: Dictionary, source: Array, offset: int):
 				groups[it.edit_group] = group
 				group += 1
 			it.edit_group = groups[it.edit_group]
-		doc.hidden.erase(it.layer)
 		doc.items.append(it)
 	ids = range(first,doc.items.size())
 	var rect := region(doc.items)
