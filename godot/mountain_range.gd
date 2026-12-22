@@ -2,8 +2,8 @@ extends RefCounted
 
 const Document = preload("res://document.gd")
 const Drainage = preload("res://drainage.gd")
-const EXTRAS := ["Foothills","Rivers","Forests","Passes"]
 const MAX_STATIONS := 96
+enum Scope { ALL, KEEP_RIDGE, FOOTHILLS, FORESTS }
 
 var groups := {"Peaks":[],"Foothills":[],"Rivers":[],"Forests":[],"Passes":[]}
 var model: Document
@@ -11,6 +11,7 @@ var random := RandomNumberGenerator.new()
 var ridge := Curve2D.new()
 var stations: Array[Dictionary] = []
 var peak_size: float
+var ridge_seed: int
 
 static func symbol(id: int, p: Vector2, size: float) -> Dictionary:
 	return {"layer":"symbols","id":id,"x":p.x,"y":p.y,"size":size,"name":"","note":""}
@@ -22,17 +23,26 @@ static func stroke(points: PackedVector2Array, layer: String, size: float) -> Di
 	return {"layer":layer,"points":flat,"size":size,"style":"trail" if layer=="paths" else "river"}
 
 func items(enabled: Dictionary) -> Array:
-	var selected: Array = groups.Peaks.duplicate()
-	for key in EXTRAS:
+	# Keep line stacking stable when a reroll changes the number of symbols.
+	# Sorting paths and rivers together with symbols gives every line the same
+	# depth, and Godot's unstable sort can then move unchanged lines.
+	var selected := []
+	for key in ["Rivers","Passes"]:
 		if enabled.get(key,true):
 			selected.append_array(groups[key])
+	var symbols: Array = groups.Peaks.duplicate()
+	for key in ["Foothills","Forests"]:
+		if enabled.get(key,true):
+			symbols.append_array(groups[key])
 	# The far side of a mountain is behind it, the near side is in front.
-	selected.sort_custom(func(a,b): return a.get("y",0) < b.get("y",0))
+	symbols.sort_custom(func(a,b): return a.y < b.y if a.y != b.y else a.x < b.x)
+	selected.append_array(symbols)
 	return selected
 
 func generate(doc: Document, stroke_points: Array, size: float, variation: int, labels: Array[Rect2]):
 	model = doc
 	peak_size = size
+	ridge_seed = variation
 	random.seed = variation
 	ridge.clear_points()
 	stations.clear()
@@ -82,6 +92,41 @@ func generate(doc: Document, stroke_points: Array, size: float, variation: int, 
 	plan_rivers(labels)
 	plan_foothills()
 	plan_forests()
+
+# Create a separate proposal so the artist can switch back without recomputing it.
+# Even excluded groups reserve space, as the artist may still switch them on.
+func vary_from(original, scope: Scope, variation: int, labels: Array[Rect2]):
+	assert(scope != Scope.ALL and original != self)
+	model = original.model
+	peak_size = original.peak_size
+	ridge_seed = original.ridge_seed
+	ridge = original.ridge.duplicate()
+	stations = original.stations.duplicate(true)
+	groups = original.groups.duplicate(true)
+	random.seed = variation
+	model.prepare_forest(labels)
+	for peak in groups.Peaks:
+		model.obstacles.append(Vector3(peak.x,peak.y,peak.size*0.41))
+	for path in groups.Passes:
+		model.lines.append([Document.line(path),6.0])
+	if scope == Scope.KEEP_RIDGE:
+		groups.Rivers.clear()
+		plan_rivers(labels)
+	else:
+		for river in groups.Rivers:
+			model.lines.append([Document.line(river),river.size+3])
+	if scope == Scope.FORESTS:
+		for hill in groups.Foothills:
+			model.obstacles.append(Vector3(hill.x,hill.y,hill.size*0.39))
+	else:
+		if scope == Scope.FOOTHILLS:
+			for tree in groups.Forests:
+				model.obstacles.append(Vector3(tree.x,tree.y,tree.size*0.24))
+		groups.Foothills.clear()
+		plan_foothills()
+	if scope != Scope.FOOTHILLS:
+		groups.Forests.clear()
+		plan_forests()
 
 func plan_passes():
 	# Find low saddles with ground on both sides. The reserved gap prevents

@@ -40,6 +40,10 @@ func test():
 	await capture("editor")
 	assert(editor.symbol_grid.get_child_count()==16)
 	assert(work.size.x>500)
+	press(KEY_TAB)
+	assert(editor.restore_panel.visible and not editor.sidebar.visible)
+	editor.restore_panel.pressed.emit()
+	assert(editor.sidebar.visible and not editor.restore_panel.visible)
 	editor.project_menu(0)
 	var popup = editor.get_child(-1)
 	assert(popup is ConfirmationDialog)
@@ -128,6 +132,62 @@ func test_range(editor):
 	await capture("ridge")
 	assert(model.data.items.is_empty())
 	assert(not work.art.preview.is_empty())
+	var original = work.range_plan.groups.duplicate(true)
+	var view: Transform2D = work.art.transform
+	press(KEY_C)
+	assert(work.art.preview_hidden and editor.range_apply.disabled)
+	press(KEY_ENTER)
+	assert(model.data.items.is_empty())
+	var release := InputEventKey.new()
+	release.keycode = KEY_C
+	root.push_input(release)
+	assert(not work.art.preview_hidden and work.art.transform==view)
+	editor.range_compare.pressed.emit()
+	assert(work.art.preview_hidden)
+	editor.range_compare.pressed.emit()
+	assert(not work.art.preview_hidden)
+	editor.range_scope.selected = editor.Scope.FORESTS
+	editor.range_counts.Forests[0].pressed.emit()
+	assert(editor.range_vary.disabled)
+	assert(editor.range_counts.Forests[1].text==str(original.Forests.size()))
+	editor.range_counts.Forests[0].pressed.emit()
+	editor.range_vary.pressed.emit()
+	await capture("variation")
+	assert(editor.range_apply.get_global_rect().end.y<=root.size.y)
+	var variation = work.range_plan.groups.duplicate(true)
+	assert(original.Forests!=variation.Forests)
+	for key in ["Peaks","Passes","Rivers","Foothills"]:
+		assert(original[key]==variation[key])
+	editor.range_previous.pressed.emit()
+	assert(work.range_plan.groups==original)
+	editor.range_previous.pressed.emit()
+	assert(work.range_plan.groups==variation and model.data.items.is_empty())
+	var chosen = work.art.preview.duplicate(true)
+	press(KEY_ENTER)
+	assert(model.data.items==chosen and work.previous_plan==null)
+	assert(model.save("res://../.build/variation.quill"))
+	var reopened = editor.Document.read("res://../.build/variation.quill")
+	assert(reopened.items.size()==chosen.size())
+	for i in chosen.size():
+		if chosen[i].layer=="symbols":
+			assert(editor.Document.point(reopened.items[i])==editor.Document.point(chosen[i]))
+		else:
+			assert(editor.Document.line(reopened.items[i])==editor.Document.line(chosen[i]))
+	editor.history(true)
+	assert(model.data.items.is_empty())
+	editor.history(false)
+	assert(model.data.items==chosen)
+	editor.history(true)
+	work.rng.seed = 66
+	await process_frame
+	drag_range(work,stroke)
+	assert(work.range_plan.groups==original)
+	editor.range_scope.selected = editor.Scope.KEEP_RIDGE
+	editor.range_vary.pressed.emit()
+	assert(work.range_plan.groups.Peaks==original.Peaks and work.range_plan.groups.Passes==original.Passes)
+	editor.range_previous.pressed.emit()
+	editor.range_scope.selected = editor.Scope.ALL
+	print("PASS: original comparison, forest-only reroll, two-way swap and retained counts at ",root.size)
 	var preview_file := "res://../.build/without-range.png"
 	assert(await work.export_png(preview_file,1)==OK)
 	for category in work.extras:
@@ -142,7 +202,7 @@ func test_range(editor):
 	editor.range_vary.pressed.emit()
 	assert(first != work.art.preview)
 	press(KEY_ESCAPE)
-	assert(work.art.preview.is_empty() and model.data.items.is_empty())
+	assert(work.art.preview.is_empty() and model.data.items.is_empty() and work.previous_plan==null)
 	work.rng.seed = 66
 	drag_range(work,stroke)
 	assert(work.art.preview==first)

@@ -48,6 +48,25 @@ func _init():
 			for p in Document.line(item):
 				assert(doc.land.contains(p))
 	var generated := mountains.items({})
+	var original := mountains.groups.duplicate(true)
+	for scope in [Mountains.Scope.KEEP_RIDGE,Mountains.Scope.FORESTS,Mountains.Scope.FOOTHILLS]:
+		var revised := Mountains.new()
+		revised.vary_from(mountains,scope,781,[])
+		var repeated := Mountains.new()
+		repeated.vary_from(mountains,scope,781,[])
+		assert(repeated.groups==revised.groups)
+		assert(mountains.groups==original and doc.data==existing)
+		assert(revised.groups.Peaks==original.Peaks and revised.groups.Passes==original.Passes)
+		if scope!=Mountains.Scope.KEEP_RIDGE:
+			assert(revised.groups.Rivers==original.Rivers)
+		assert((revised.groups.Forests==original.Forests)==(scope==Mountains.Scope.FOOTHILLS))
+		assert((revised.groups.Foothills==original.Foothills)==(scope==Mountains.Scope.FORESTS))
+		for tree in revised.groups.Forests:
+			assert(doc.land.contains(Document.point(tree)))
+			for hill in revised.groups.Foothills:
+				var clearance: float = tree.size*0.24 + hill.size*0.39
+				assert(Document.point(tree).distance_to(Document.point(hill))>=clearance)
+	print("PASS: repeatable selective variations, preserved groups, hill and tree clearance")
 	mountains.generate(doc,stroke,80,123,[])
 	assert(generated==mountains.items({}))
 	mountains.generate(doc,stroke,80,124,[])

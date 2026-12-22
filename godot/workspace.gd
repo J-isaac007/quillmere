@@ -38,7 +38,7 @@ var before: Dictionary
 var planted := 0
 var range_plan := Mountains.new()
 var range_stroke: Array = []
-var range_seed := 0
+var previous_plan: Mountains
 var peak_size := 78
 var extras := {"Foothills":true,"Rivers":true,"Forests":true,"Passes":true}
 
@@ -98,30 +98,67 @@ func refresh():
 	art.refresh()
 	overlay.queue_redraw()
 
-func regenerate(variation := false):
-	if range_stroke.is_empty():
-		return
-	if variation:
-		range_seed = rng.randi()
+func label_bounds() -> Array[Rect2]:
 	var bounds: Array[Rect2] = []
 	for label in art.labels.values():
 		bounds.append(label.bounds)
-	range_plan.generate(model,range_stroke,peak_size,range_seed,bounds)
+	return bounds
+
+func regenerate(new_stroke := false):
+	if range_stroke.is_empty():
+		return
+	previous_plan = null
+	var seed_value := rng.randi() if new_stroke else range_plan.ridge_seed
+	range_plan.generate(model,range_stroke,peak_size,seed_value,label_bounds())
 	update_preview()
 
+func vary_range(scope: Mountains.Scope):
+	if range_stroke.is_empty() or down:
+		return
+	var proposal := Mountains.new()
+	if scope == Mountains.Scope.ALL:
+		proposal.generate(model,range_stroke,peak_size,rng.randi(),label_bounds())
+	else:
+		if range_plan.groups.Peaks.is_empty():
+			return
+		proposal.vary_from(range_plan,scope,rng.randi(),label_bounds())
+	if proposal.groups == range_plan.groups:
+		changed.emit(model.data,"No change this time. Try another variation or a longer ridge.")
+		return
+	previous_plan = range_plan
+	range_plan = proposal
+	update_preview()
+
+func swap_variation():
+	if previous_plan == null or down:
+		return
+	var other := previous_plan
+	previous_plan = range_plan
+	range_plan = other
+	update_preview()
+
+func show_original(on: bool):
+	if art.preview.is_empty() or art.preview_hidden == on:
+		return
+	art.preview_hidden = on
+	art.queue_redraw()
+	overlay.queue_redraw()
+	range_updated.emit()
+
 func update_preview():
+	art.preview_hidden = false
 	art.preview = range_plan.items(extras) if not range_stroke.is_empty() else []
 	art.queue_redraw()
+	overlay.queue_redraw()
 	range_updated.emit()
 
 func discard_range():
 	range_stroke.clear()
-	art.preview = []
-	art.queue_redraw()
-	range_updated.emit()
+	previous_plan = null
+	update_preview()
 
 func apply_range():
-	if down or art.preview.is_empty():
+	if down or art.preview.is_empty() or art.preview_hidden:
 		return
 	var prior := model.data.duplicate(true)
 	var total := art.preview.size()
@@ -163,7 +200,7 @@ func draw_guides():
 		if tool == "Land":
 			for p in pts:
 				c.draw_circle(p,pending.size/2.0,col)
-	if panning or not Document.PAGE.has_point(cursor):
+	if panning or art.preview_hidden or not Document.PAGE.has_point(cursor):
 		return
 	if tool in ["Forest","Land","Eraser","Range"]:
 		var radius := peak_size/2.0 if tool=="Range" else float(sizes[tool])/2
@@ -266,6 +303,9 @@ func begin(p: Vector2):
 		if Document.near_line(p,Document.line(model.data.items[selected]),10.0/art.scale.x):
 			return
 	if tool == "Range":
+		if art.preview_hidden:
+			show_original(false)
+			return
 		if "land" in model.data.hidden:
 			changed.emit(model.data,"Show Land before drawing a mountain range.")
 			return
@@ -298,10 +338,7 @@ func begin(p: Vector2):
 		model.stamp(symbol,p,sizes.Symbols)
 		refresh()
 	elif tool=="Forest":
-		var rects: Array[Rect2] = []
-		for label in art.labels.values():
-			rects.append(label.bounds)
-		model.prepare_forest(rects)
+		model.prepare_forest(label_bounds())
 		planted = 0
 		plant(p)
 	elif tool=="Eraser":

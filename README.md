@@ -2,17 +2,25 @@
 
 Quillmere is an offline fantasy map editor for Windows, built in Godot 4.8 with GDScript. A named symbol or label doubles as an atlas entry. Moving it carries its notes with it. Searching the atlas finds words in both names and notes.
 
-[Feature roadmap](ROADMAP.md) · [Editor design proposal](design/README.md) · [Product plan](PLAN.md) · [Wonderdraft comparison](reports/Wonderdraft%20features%20and%20Quillmere%20roadmap.md) · [Godot project](godot/project.godot) · [Build and test instructions](GODOT.md)
+[Feature roadmap](ROADMAP.md) · [Range preview](examples/Range-variation.png) · [Product plan](PLAN.md) · [Wonderdraft comparison](reports/Wonderdraft%20features%20and%20Quillmere%20roadmap.md) · [Godot project](godot/project.godot) · [Build and test instructions](GODOT.md)
 
 ## Open the editor
 
-Launch [Quillmere for Windows](dist/Godot/Quillmere.exe). This local unsigned development build contains the editor, fonts, map and artwork in a single executable.
+Launch [Quillmere 0.4 for Windows](dist/Godot/Quillmere-0.4-dev.exe) after building locally, or run [godot/project.godot](godot/project.godot) in Godot. This unsigned development build uses the same local draft as 0.3. Save a project copy before switching builds. The previous executable stays at `dist/Godot/Quillmere.exe` if installed.
 
 **Moving from the original app** — Open the [Electron version](dist/Quillmere/Quillmere.exe) and click **Save** to write a `.quill` file. In Godot, click the map title and choose **Open project**. Save a separate copy until you have reviewed the result. The editors use separate local drafts. Project data transfers between them, though paper texture, coast shading and text metrics can differ.
 
 The first launch opens **The Elden Isles**. Click **Atlas**, search for “salt” and choose Westhaven. Edit the town's history, drag the village to another part of the coast, then press **F** to see the whole map.
 
-## Draw a mountain range in 0.3
+## Try selective terrain generation in 0.4
+
+Press **M** and draw a ridge across open land. Set **Vary** to **Forests only** and click **New variation**. The trees change while every river, pass, peak and foothill stays in place. **Foothills only** keeps the forests fixed instead. **Keep peaks & passes** replaces the rivers, foothills and trees. **Whole range** rerolls everything along the stroke.
+
+Click **Swap** to switch between the last two proposals. Hold **C** or click **Original** to compare with the underlying map. Return to **Preview** to apply it. Changing peak size rebuilds the entire proposal and clears the swap history. Excluded groups keep their positions reserved so you can restore them without collisions.
+
+Selective changes are available during preview. Applying a range creates independent objects in the same v1 file format as 0.3.
+
+## Draw a mountain range
 
 1. Choose **New map** from the map title menu. Keep **Island**, choose **Archipelago**, or start with **Blank ocean** and paint land. Reuse an island seed to get the same coastline in this build.
 2. Press **M** and drag a ridge across open land. Try a stroke about half the width of the island. Adjust **Peak size** or choose **New variation** to reroll the preview.

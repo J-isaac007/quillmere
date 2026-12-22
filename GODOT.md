@@ -16,7 +16,7 @@ if (!(Test-Path .build/windows_release_x86_64.exe)) {
 & $Godot --headless --path godot --export-release "Windows Desktop"
 ```
 
-The export preset expects the 4.8 stable x86-64 release template under `.build/`. The optional Python helper downloads only the required member from the official multi-platform archive using HTTP range requests. You can instead copy the matching template from an installed Godot template pack. The resulting self-contained Windows executable is `dist/Godot/Quillmere.exe`. The Electron build under `dist/Quillmere/` is separate.
+The export preset expects the 4.8 stable x86-64 release template under `.build/`. The optional Python helper downloads only the required member from the official multi-platform archive using HTTP range requests. You can instead copy the matching template from an installed Godot template pack. The self-contained development executable is `dist/Godot/Quillmere-0.4-dev.exe`. The 0.3 executable and the Electron build under `dist/Quillmere/` are separate.
 
 ## Verify
 
@@ -27,7 +27,7 @@ The export preset expects the 4.8 stable x86-64 release template under `.build/`
 node tests/compatibility.cjs
 ```
 
-Look for a PASS line from **each** command and no script errors. The frame limit guards against a hung test. A zero exit code alone is insufficient. The third test requires a graphical session, uses a dedicated test draft, and writes screenshots, sample projects and PNGs under `.build/`. The last command checks the resulting projects with the legacy JavaScript reader. The maximum allowed difference for non-integer values is 0.00000001 map units.
+Look for a PASS line from **each** command and no script errors. The frame limit guards against a hung test. A zero exit code alone is insufficient. The third test requires a graphical session, uses a dedicated test draft, and writes screenshots, sample projects and PNGs under `.build/`. Repeat it at 950x670 and 1280x800 to check smaller windows. The last command reads the projects with the legacy JavaScript reader and checks that a forest-only variation preserves every other item in order. The maximum allowed difference for non-integer values is 0.00000001 map units.
 
 ## Source guide
 

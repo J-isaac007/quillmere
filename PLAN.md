@@ -8,11 +8,11 @@ A writer has a sketch of a coastal valley and a session tonight. They paint the 
 
 Our bet is that an artist should decide **where things belong**. Quillmere should handle repetitive marks, spacing, crossings and legibility. Every helper must be optional, previewable where practical, reversible in one undo, and leave ordinary editable map objects. All core tools should work offline.
 
-**Current build 0.3** includes the first three priorities below, a seeded starter map generator, mountain range previews, river and path bend editing and a first implementation of guided drainage. The [Wonderdraft comparison and prioritized roadmap](reports/Wonderdraft%20features%20and%20Quillmere%20roadmap.md) covers 21 workflows. Forest clearance is approximate. Bridges are placed when drawing a road across an existing river. Later changes do not reposition committed objects.
+**The 0.3 baseline** includes the first three priorities below, a seeded starter map generator, mountain range previews, river and path bend editing and a first implementation of guided drainage. The [Wonderdraft comparison and prioritized roadmap](reports/Wonderdraft%20features%20and%20Quillmere%20roadmap.md) covers 21 workflows. Forest clearance is approximate. Bridges are placed when drawing a road across an existing river. Later changes do not reposition committed objects.
 
-## First 0.4 milestone · Editor redesign
+## First 0.4 milestone · Selective terrain previews
 
-Follow the [interface brief](design/README.md) before adding more editing controls. Start with the mountain preview and symbol library, then carry the same layout and input conventions through the rest of the editor. Verify that the map stays put, unfinished changes are obvious and a keyboard user can inspect, apply or discard them. Keep these checks in the acceptance criteria for later features.
+Keep the existing dark editor. The first development build supports forest-only and foothill-only variations, fixed peaks and passes, two-way preview swapping and original-map comparison. These changes stay outside project history until Apply. The next milestone is selecting and correcting individual objects in the resulting range.
 
 ## Mountain range milestone
 

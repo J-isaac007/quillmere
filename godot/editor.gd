@@ -2,6 +2,7 @@ extends Control
 
 const Document = preload("res://document.gd")
 const Workspace = preload("res://workspace.gd")
+const Scope = Workspace.Mountains.Scope
 const Art = preload("res://illustration.gd")
 const UI = preload("res://art/ui.woff2")
 const GOLD := Color("ecc583")
@@ -42,6 +43,12 @@ var range_counts := {}
 var range_apply: Button
 var range_vary: Button
 var range_cancel: Button
+var range_scope: OptionButton
+var range_previous: Button
+var range_compare: Button
+var range_tip: Label
+var restore_panel: Button
+var comparing_by_key := false
 
 func box(color: Color, radius := 6, pad := 8, border := Color.TRANSPARENT) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -161,7 +168,7 @@ func _ready():
 	choose("Symbols")
 	sync()
 	status.text = "Draft unreadable · original kept" if bad_draft else "Local draft"
-	get_window().focus_exited.connect(func(): work.finish(); end_field(); flush_draft())
+	get_window().focus_exited.connect(func(): release_compare(); work.finish(); end_field(); flush_draft())
 
 func header(parent: Node):
 	var bar := stack(parent,false,8)
@@ -196,6 +203,8 @@ func header(parent: Node):
 	export_button.add_theme_color_override("font_color",INSET)
 	export_button.add_theme_color_override("icon_normal_color",INSET)
 	add(bar,Control.new()).custom_minimum_size.x = 8
+	restore_panel = button(bar,"","panel-right-open",toggle_sidebar,"Show inspector (Tab)")
+	restore_panel.hide()
 
 func toolbar(parent: Node):
 	var column := stack(parent,true,4)
@@ -241,6 +250,7 @@ func build_sidebar(parent: Node):
 
 func toggle_sidebar():
 	sidebar.visible = not sidebar.visible
+	restore_panel.visible = not sidebar.visible
 
 func choose(next: String, idx := -1):
 	if work.down:
@@ -250,6 +260,7 @@ func choose(next: String, idx := -1):
 	for key in rail:
 		set_active(rail[key],key==next)
 	sidebar.show()
+	restore_panel.hide()
 	heading.text = next
 	clear(inspector)
 	hint.text = "   Space + drag to pan     •     Scroll to zoom     •     Tab to toggle tools"
@@ -267,9 +278,13 @@ func paragraph(text: String, parent := inspector):
 
 func range_panel():
 	heading.text = "Mountain range"
-	var settings := stack(scroll(inspector),true,9,true)
-	range_title = label(settings,"",14,GOLD)
-	paragraph("Drag across land to sketch a ridge. Draw again to replace the preview.",settings)
+	var settings := stack(scroll(inspector),true,5,true)
+	var summary := stack(settings,false,4)
+	range_title = label(summary,"",14,GOLD,true)
+	range_compare = button(summary,"Original","eye",func(): work.show_original(not work.art.preview_hidden),"Toggle original map, or hold C to compare")
+	range_compare.add_theme_font_size_override("font_size",13)
+	range_tip = label(settings,"",13,MUTED)
+	range_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	slider(settings,"Peak size",work.peak_size,38,135,func(n):
 		work.peak_size = roundi(n)
 		work.regenerate())
@@ -288,7 +303,22 @@ func range_panel():
 			"Passes":"Dotted trails through low gaps between peaks"
 		}[key]
 		range_counts[key] = [toggle,label(row,"",13,MUTED)]
-	range_vary = button(settings,"New variation","shuffle",work.regenerate.bind(true))
+	add(settings,HSeparator.new())
+	var choices := stack(settings,false,6)
+	label(choices,"Vary",13,MUTED)
+	range_scope = OptionButton.new()
+	for option in ["Whole range","Keep peaks & passes","Foothills only","Forests only"]:
+		range_scope.add_item(option)
+	range_scope.size_flags_horizontal = SIZE_EXPAND_FILL
+	range_scope.tooltip_text = "Choose what changes with New variation. Peak size always rebuilds the whole range."
+	range_scope.item_selected.connect(func(_i): refresh_range())
+	add(choices,range_scope)
+	var variants := stack(settings,false,4)
+	range_vary = button(variants,"New variation","shuffle",func(): work.vary_range(range_scope.selected))
+	range_vary.size_flags_horizontal = SIZE_EXPAND_FILL
+	range_previous = button(variants,"Swap","rotate-ccw",work.swap_variation,"Switch between the last two variations")
+	for b in [range_vary,range_previous]:
+		b.add_theme_stylebox_override("normal",box(SURFACE))
 	var actions := stack(inspector,false)
 	range_cancel = button(actions,"Discard","",work.discard_range,"Discard preview (Esc)")
 	range_apply = button(actions,"Apply range","check",work.apply_range,"Accept all enabled features (Enter)")
@@ -307,18 +337,47 @@ func refresh_range():
 		return
 	var drawn := not work.range_stroke.is_empty()
 	var valid := not work.art.preview.is_empty()
-	range_title.text = ("Preview   ·   %d peaks" % work.range_plan.groups.Peaks.size()) if valid else ("Try a longer ridge on open land" if drawn else "Sketch a ridge")
+	var original := work.art.preview_hidden
+	range_title.text = "Original map" if original else ("Preview  ·  %d peaks" % work.range_plan.groups.Peaks.size() if valid else "Sketch a ridge")
+	range_compare.text = "Preview" if original else "Original"
+	range_compare.disabled = not valid
+	set_active(range_compare,original)
+	range_tip.visible = not valid
+	range_tip.text = "Drag across open land to sketch a ridge."
+	if model.data.terrain.is_empty():
+		range_tip.text = "Paint an island with Land (L) first."
+	elif drawn:
+		range_tip.text = "Try a longer stroke on open land, or reduce peak size."
 	for key in range_counts:
 		var pair: Array = range_counts[key]
 		var on: bool = work.extras[key]
 		pair[0].icon = icon("check" if on else "minus")
 		pair[0].add_theme_color_override("icon_normal_color",GOLD if on else MUTED)
 		pair[0].add_theme_color_override("font_color",LIGHT if on else MUTED)
-		pair[1].text = str(work.range_plan.groups[key].size()) if drawn and on else ("—" if on else "Off")
-	range_apply.disabled = not valid
-	range_vary.disabled = not drawn
+		var count: int = work.range_plan.groups[key].size()
+		pair[1].text = str(count) if drawn else "—"
+		pair[1].modulate.a = 1.0 if on else 0.55
+		pair[1].tooltip_text = "" if count else {
+			"Rivers":"No clear route from a peak to an outlet.",
+			"Passes":"Try a longer ridge with space on both sides.",
+			"Foothills":"Leave more open land beside the peaks.",
+			"Forests":"Allow space beyond the foothills for trees."
+		}[key]
+		pair[1].mouse_filter = MOUSE_FILTER_PASS
+	range_apply.disabled = not valid or original
+	range_previous.disabled = work.previous_plan == null
+	range_scope.disabled = not valid
+	var target: String = {Scope.FOOTHILLS:"Foothills",Scope.FORESTS:"Forests"}.get(range_scope.selected,"")
+	var excluded: bool = target!="" and not work.extras[target]
+	range_vary.disabled = not valid or excluded
+	range_vary.tooltip_text = "Include "+target+" to vary this group" if excluded else "Generate a new preview for the selected terrain"
 	range_cancel.disabled = not drawn
-	hint.text = "   Enter to apply   •   Esc to discard   •   Preview excluded from saves and exports" if valid else "   Mountain range   •   Draw over open land"
+	hint.text = "   Hold C to compare   •   Enter to apply   •   Esc to discard" if valid else "   Mountain range   •   Draw over open land"
+	if original:
+		hint.text = "   Original map   •   Return to Preview to apply the range"
+		return
+	if excluded:
+		hint.text = "   "+range_vary.tooltip_text
 	if valid:
 		for item in work.art.preview:
 			if item.layer in model.data.hidden:
@@ -729,13 +788,20 @@ func help():
 	var popup := AcceptDialog.new()
 	popup.title = "Using Quillmere"
 	popup.dialog_text = "Click the map title to start, rename or open a project.\nSave a .quill file to keep a copy. Autosave keeps one local draft.\n\nV   Select and edit         H   Pan         L   Land\nR   Rivers                        P   Paths      B   Forest brush\nS   Symbols                    T   Labels     E   Eraser\nA   Search the atlas       F   Fit map   Tab   Inspector\n\nHold Space and drag to pan. Scroll to zoom.\nCtrl Z to undo a whole stroke. Ctrl Shift Z to redo.\nCtrl S to save. Ctrl O to open."
-	popup.dialog_text += "\n\nM   Mountain range     Enter   Apply     Esc   Discard"
+	popup.dialog_text += "\n\nM   Mountain range     Hold C   Compare     Enter   Apply     Esc   Discard"
 	add_child(popup)
 	popup.visibility_changed.connect(func():
 		if not popup.visible: popup.queue_free())
 	popup.popup_centered()
 
+func release_compare():
+	if comparing_by_key:
+		comparing_by_key = false
+		work.show_original(false)
+
 func _input(e: InputEvent):
+	if e is InputEventKey and e.keycode==KEY_C and not e.pressed:
+		release_compare()
 	if not e is InputEventKey or not e.pressed or e.echo or work.down:
 		return
 	if e.ctrl_pressed and e.keycode in [KEY_S,KEY_O]:
@@ -747,6 +813,9 @@ func _input(e: InputEvent):
 	elif e.ctrl_pressed:
 		if e.keycode in [KEY_Z,KEY_Y]:
 			history(e.keycode==KEY_Z and not e.shift_pressed)
+	elif work.tool=="Range" and e.keycode==KEY_C and not work.art.preview.is_empty():
+		comparing_by_key = not work.art.preview_hidden
+		work.show_original(true)
 	elif work.tool=="Range" and e.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 		work.apply_range()
 	elif work.tool=="Range" and e.keycode==KEY_ESCAPE and not work.range_stroke.is_empty():

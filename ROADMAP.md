@@ -2,14 +2,14 @@
 
 **Product goal** — A first-time mapmaker can turn a sketch into a shareable fantasy map in ten minutes. An experienced cartographer can revise any detail without sacrificing the rest of the illustration.
 
-**Status** — 0.3 is the current Windows prototype. Later versions are proposed milestones, ordered by dependencies and user benefit. Dates and staffing are open. Each milestone includes a task that should work before we move on.
+**Status** — 0.4 is in development. The first Windows build adds selective terrain previews to the existing dark editor. The 0.3 build remains available separately. Later milestones are proposals.
 
 ## Release sequence
 
 | Version | What the mapmaker gains | Status |
 | --- | --- | --- |
 | 0.3 | Sketch a range and get a coordinated terrain preview | Available |
-| 0.4 | Redesign the editor, keep selected features and regenerate the rest | Next |
+| 0.4 | Keep selected features and regenerate the rest | In progress |
 | 0.5 | Start from a custom sheet, a generated world or an imported coastline | Planned |
 | 0.6 | Shape elevation, drainage, climate and vegetation | Planned |
 | 0.7 | Create an illustration style and bring in original art | Planned |
@@ -20,7 +20,7 @@
 
 The design rule for assisted drawing is to make the result visible before committing, let the artist choose which suggestions to use, group the change into one undo step and preserve manual edits. Core drawing, saving and exporting should work offline without an account.
 
-## 0.3 · Current Windows prototype
+## 0.3 · Baseline Windows prototype
 
 | Area | Available today |
 | --- | --- |
@@ -38,15 +38,17 @@ The design rule for assisted drawing is to make the result visible before commit
 
 Try [The Stormspine](examples/Stormspine.quill) or inspect the [range preview](examples/Range-preview.png).
 
-## 0.4 · Redesign the editor and make corrections easier
+## 0.4 · Make corrections easier
 
-**Start with the editor redesign.** The [interface design brief and mockups](design/README.md) show the proposed workspace. The first test is whether a new user can tell which tool is active, what will change and how to back out. The second is whether a returning user can reroll a forest while keeping a river outlet, mountain pass and settlement exactly where they put them.
+**First development build** — Keep the original dark workspace. In the [Range inspector](examples/Range-variation.png), reroll forests or foothills independently, or keep peaks and passes while regenerating the surrounding terrain. Swap the last two previews or compare either with the underlying map. The inspector retains excluded counts and has a restore button when hidden.
 
-### First pass · Editor design
+**Scope** — These controls work before applying a ridge. Applied terrain is still a set of independent v1 objects. Individual pins, saved generation groups and regeneration after applying remain planned. The [design studies](design/README.md) are archived references.
+
+### Usability goals within the existing editor
 
 | Work | What changes for the artist |
 | --- | --- |
-| Workspace | Keep the map in a stable frame. Group tools by task, expose file commands, and switch between tool settings, layers and atlas without shifting the map. Restore a hidden inspector with an on-screen control or Tab. |
+| Workspace | Keep the left tool strip and right inspector. Keep the map stable when switching between tool settings, layers and atlas. Restore a hidden inspector with an on-screen control or Tab. |
 | Visual hierarchy | Keep the illustration on the map. Use a compact wordmark, one readable interface typeface, aligned values, consistent icon weights and one prominent action per state. |
 | Drawing feedback | Distinguish sketching, previewing and committed changes. Show what is included, preserve counts for hidden suggestions, explain unavailable results, and make the original map easy to compare. |
 | Symbol picker | Label the artwork, keep search and category filters visible, show selection without relying on color, and separate stamp placement from brush settings. |

@@ -1,8 +1,8 @@
-# Quillmere editor design · 0.4 proposal
+# Quillmere editor design · Archived studies
 
 The map should be the most detailed part of the window. The surrounding tools should answer three questions at a glance. What am I using? What will change? How do I go back?
 
-These are static design studies for the Godot editor. The current executable is still 0.3. The editable SVGs use named groups for the map, header, drawing tools, inspector and status bar. The artwork is embedded. The controls and lettering are vector elements. The maps and stamp sheet are raster images.
+These static studies predate the decision to keep the original dark workspace. See the [actual 0.4 development screen](../examples/Range-variation.png) and [roadmap](../ROADMAP.md) for the implemented controls. The editable SVGs use named groups for the map, header, drawing tools, inspector and status bar. The artwork is embedded.
 
 ## Range review · 1536 × 960
 

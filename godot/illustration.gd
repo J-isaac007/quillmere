@@ -14,6 +14,7 @@ const CELLS = [
 ]
 var model: Document
 var preview: Array = []
+var preview_hidden := false
 var material_paper := ShaderMaterial.new()
 var labels := {}
 var stamp_textures: Array[AtlasTexture] = []
@@ -106,7 +107,8 @@ func _draw():
 	for layer in ["rivers","paths","symbols"]:
 		if layer not in hidden:
 			draw_group(model.data.items,layer)
-		draw_group(preview,layer)
+		if not preview_hidden:
+			draw_group(preview,layer)
 	if not "labels" in hidden:
 		for idx in labels:
 			if model.data.items[idx].layer in hidden:
