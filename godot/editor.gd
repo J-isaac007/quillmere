@@ -1,0 +1,771 @@
+extends Control
+
+const Document = preload("res://document.gd")
+const Workspace = preload("res://workspace.gd")
+const Art = preload("res://illustration.gd")
+const UI = preload("res://art/ui.woff2")
+const GOLD := Color("ecc583")
+const MUTED := Color("bac3d0")
+const LIGHT := Color("f3f2ef")
+const INSET := Color("141820")
+const SURFACE := Color("292f39")
+const ACTIVE := Color("42392d")
+const TOOLS := {"Select":"mouse-pointer-2","Pan":"hand","Land":"map","Range":"mountain-snow","Rivers":"waves","Paths":"route","Forest":"trees","Symbols":"castle","Labels":"type","Eraser":"eraser"}
+const KEYS := [KEY_V,KEY_H,KEY_L,KEY_M,KEY_R,KEY_P,KEY_B,KEY_S,KEY_T,KEY_E]
+const LAYER_ICONS := ["type","castle","route","waves","mountain-snow"]
+const SAVE := "user://draft.quill"
+var model := Document.new()
+var work := Workspace.new()
+var title: MenuButton
+var status: Label
+var back: Button
+var forward: Button
+var zoom_label: Button
+var rail := {}
+var sidebar: VBoxContainer
+var inspector: VBoxContainer
+var heading: Label
+var layer_list: VBoxContainer
+var hint: Label
+var dialog: FileDialog
+var draft_path := SAVE
+var category := 0
+var filter := ""
+var symbol_grid: GridContainer
+var layer_buttons: Array[Button] = []
+var active_field: Control
+var edit_start := {}
+var export_factor := 2
+var autosave := Timer.new()
+var range_title: Label
+var range_counts := {}
+var range_apply: Button
+var range_vary: Button
+var range_cancel: Button
+
+func box(color: Color, radius := 6, pad := 8, border := Color.TRANSPARENT) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.set_corner_radius_all(radius)
+	style.set_content_margin_all(pad)
+	if border.a > 0:
+		style.set_border_width_all(1)
+		style.border_color = border
+	return style
+
+func add(parent: Node, child: Control, expand := false):
+	parent.add_child(child)
+	if expand:
+		child.size_flags_horizontal = SIZE_EXPAND_FILL
+		child.size_flags_vertical = SIZE_EXPAND_FILL
+	return child
+
+func stack(parent: Node, vertical := true, gap := 8, expand := false) -> BoxContainer:
+	var layout: BoxContainer = VBoxContainer.new() if vertical else HBoxContainer.new()
+	layout.add_theme_constant_override("separation",gap)
+	add(parent,layout,expand)
+	return layout
+
+func label(parent: Node, text: String, px := 14, color := LIGHT, expand := false) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size",px)
+	l.add_theme_color_override("font_color",color)
+	add(parent,l,expand)
+	return l
+
+func icon(key: String) -> Texture2D:
+	return load("res://art/icons/"+key+".svg")
+
+func button(parent: Node, text: String, glyph: String, callback: Callable, tip := "") -> Button:
+	var b := Button.new()
+	b.text = text
+	if glyph != "":
+		b.icon = icon(glyph)
+	b.tooltip_text = tip
+	b.focus_mode = FOCUS_NONE
+	if parent is HBoxContainer:
+		b.size_flags_vertical = SIZE_SHRINK_CENTER
+	b.pressed.connect(callback)
+	add(parent,b)
+	return b
+
+func scroll(parent: Node, expand := true) -> ScrollContainer:
+	var s := ScrollContainer.new()
+	s.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add(parent,s,expand)
+	return s
+
+func clear(parent: Node):
+	for child in parent.get_children():
+		parent.remove_child(child)
+		child.queue_free()
+
+func set_active(b: Button, on: bool):
+	b.add_theme_stylebox_override("normal",box(ACTIVE,6,7,Color("987845")) if on else box(Color.TRANSPARENT))
+	b.add_theme_color_override("font_color",GOLD if on else LIGHT)
+	b.add_theme_color_override("icon_normal_color",GOLD if on else MUTED)
+
+func _ready():
+	get_window().min_size = Vector2i(950,670)
+	theme = Theme.new()
+	theme.default_font = UI
+	theme.default_font_size = 14
+	for type in ["Button","OptionButton","MenuButton"]:
+		theme.set_stylebox("normal",type,box(SURFACE if type=="OptionButton" else Color.TRANSPARENT))
+		theme.set_stylebox("pressed",type,box(ACTIVE))
+		theme.set_stylebox("hover",type,box(Color("373e49")))
+		theme.set_stylebox("disabled",type,box(Color.TRANSPARENT))
+		theme.set_constant("icon_max_width",type,19)
+		theme.set_constant("h_separation",type,8)
+		theme.set_color("font_color",type,LIGHT)
+	for type in ["LineEdit","TextEdit"]:
+		theme.set_stylebox("normal",type,box(INSET,6,9,Color("383e48")))
+		theme.set_stylebox("focus",type,box(Color.TRANSPARENT,6,9,GOLD))
+	add_child(autosave)
+	autosave.one_shot = true
+	autosave.wait_time = 0.4
+	autosave.timeout.connect(save_draft)
+	var doc := Document.read(draft_path) if FileAccess.file_exists(draft_path) else {}
+	var bad_draft := doc.is_empty() and FileAccess.file_exists(draft_path)
+	if bad_draft:
+		draft_path = "user://recovered.quill"
+	if doc.is_empty():
+		doc = Document.read("res://elden.quill")
+	model.replace(doc if not doc.is_empty() else Document.blank("Untitled"))
+	var layout := stack(self,true,0)
+	layout.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	header(layout)
+	var body := stack(layout,false,0,true)
+	toolbar(body)
+	var center := stack(body,true,0,true)
+	var bg := PanelContainer.new()
+	bg.add_theme_stylebox_override("panel",box(Color("11151a"),0,0))
+	add(center,bg,true)
+	bg.add_child(work)
+	work.initialize(model)
+	work.inspected.connect(func(idx): choose("Select",idx))
+	work.changed.connect(commit)
+	work.range_updated.connect(refresh_range)
+	work.label_requested.connect(new_label)
+	var bottom := stack(center,false,5)
+	hint = label(bottom,"",12,MUTED,true)
+	hint.clip_text = true
+	button(bottom,"","minus",func(): work.magnify(1/1.16,work.size/2),"Zoom out")
+	zoom_label = button(bottom,"100%","",work.fit,"Fit map (F)")
+	button(bottom,"","plus",func(): work.magnify(1.16,work.size/2),"Zoom in")
+	button(bottom,"","scan",work.fit,"Fit map (F)")
+	work.zoom_changed.connect(func(n): zoom_label.text = str(n)+"%")
+	build_sidebar(body)
+	choose("Symbols")
+	sync()
+	status.text = "Draft unreadable · original kept" if bad_draft else "Local draft"
+	get_window().focus_exited.connect(func(): work.finish(); end_field(); flush_draft())
+
+func header(parent: Node):
+	var bar := stack(parent,false,8)
+	bar.custom_minimum_size.y = 62
+	add(bar,Control.new()).custom_minimum_size.x = 7
+	var mark := TextureRect.new()
+	mark.texture = preload("res://art/quill.svg")
+	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	add(bar,mark)
+	label(bar,"Quillmere",23,GOLD).add_theme_font_override("font",Art.TITLE)
+	add(bar,VSeparator.new())
+	title = MenuButton.new()
+	title.icon = icon("chevron-down")
+	title.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	title.clip_text = true
+	title.custom_minimum_size.x = 175
+	add(bar,title)
+	for entry in ["New map…","Open project…","Save project as…","Rename map…","Load example"]:
+		title.get_popup().add_item(entry)
+	title.get_popup().id_pressed.connect(project_menu)
+	add(bar,VSeparator.new())
+	back = button(bar,"","undo-2",history.bind(true),"Undo (Ctrl Z)")
+	forward = button(bar,"","redo-2",history.bind(false),"Redo (Ctrl Shift Z)")
+	status = label(bar,"",12,MUTED,true)
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	status.clip_text = true
+	rail["Atlas"] = button(bar,"Atlas","book-open",choose.bind("Atlas"),"Find places and notes (A)")
+	add(bar,VSeparator.new())
+	button(bar,"Save","save",files.bind("save"),"Save an editable .quill file (Ctrl S)")
+	var export_button := button(bar,"Export","download",export_options,"Export a PNG")
+	export_button.add_theme_stylebox_override("normal",box(GOLD,6,11))
+	export_button.add_theme_color_override("font_color",INSET)
+	export_button.add_theme_color_override("icon_normal_color",INSET)
+	add(bar,Control.new()).custom_minimum_size.x = 8
+
+func toolbar(parent: Node):
+	var column := stack(parent,true,4)
+	column.custom_minimum_size.x = 82
+	var tools := stack(scroll(column),true,4,true)
+	for key in TOOLS:
+		var b := button(tools,key,TOOLS[key],choose.bind(key),key+" ("+OS.get_keycode_string(KEYS[TOOLS.keys().find(key)])+")")
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.add_theme_constant_override("icon_max_width",22)
+		b.add_theme_constant_override("v_separation",5)
+		b.add_theme_font_size_override("font_size",12)
+		b.custom_minimum_size.y = 55
+		b.custom_minimum_size.x = 65
+		b.size_flags_horizontal = SIZE_SHRINK_CENTER
+		rail[key] = b
+	button(column,"","circle-help",help,"Keyboard shortcuts")
+
+func build_sidebar(parent: Node):
+	sidebar = stack(parent,true,10)
+	sidebar.custom_minimum_size.x = 292
+	var margin := MarginContainer.new()
+	for key in ["margin_left","margin_right","margin_top"]:
+		margin.add_theme_constant_override(key,15)
+	add(sidebar,margin,true)
+	var section := stack(margin,true,12)
+	var row := stack(section,false)
+	heading = label(row,"",18,LIGHT,true)
+	button(row,"","panel-right-close",toggle_sidebar,"Hide inspector (Tab)")
+	inspector = stack(section,true,12,true)
+	add(sidebar,HSeparator.new())
+	var layers := button(sidebar,"Layers","layers",func(): layer_list.visible = not layer_list.visible)
+	layers.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	layer_list = stack(sidebar,true,0)
+	layer_list.visible = get_window().size.y > 770
+	for i in Document.LAYERS.size():
+		var key: String = Document.LAYERS[i]
+		var layer := stack(layer_list,false)
+		var title_button := button(layer,key.capitalize(),LAYER_ICONS[i],toggle_layer.bind(key))
+		title_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		title_button.size_flags_horizontal = SIZE_EXPAND_FILL
+		layer_buttons.append(button(layer,"","eye",toggle_layer.bind(key),"Toggle "+key))
+
+func toggle_sidebar():
+	sidebar.visible = not sidebar.visible
+
+func choose(next: String, idx := -1):
+	if work.down:
+		return
+	end_field()
+	work.choose(next,idx)
+	for key in rail:
+		set_active(rail[key],key==next)
+	sidebar.show()
+	heading.text = next
+	clear(inspector)
+	hint.text = "   Space + drag to pan     •     Scroll to zoom     •     Tab to toggle tools"
+	match next:
+		"Range": range_panel()
+		"Symbols": symbol_panel()
+		"Select": selection_panel()
+		"Atlas": atlas_panel()
+		"Pan": paragraph("Drag to pan, scroll to zoom and press F to fit the whole sheet.")
+		_: drawing_panel(next)
+
+func paragraph(text: String, parent := inspector):
+	var tip := label(parent,text,13,MUTED)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+func range_panel():
+	heading.text = "Mountain range"
+	var settings := stack(scroll(inspector),true,9,true)
+	range_title = label(settings,"",14,GOLD)
+	paragraph("Drag across land to sketch a ridge. Draw again to replace the preview.",settings)
+	slider(settings,"Peak size",work.peak_size,38,135,func(n):
+		work.peak_size = roundi(n)
+		work.regenerate())
+	add(settings,HSeparator.new())
+	label(settings,"Include with peaks",13,MUTED)
+	range_counts.clear()
+	for key in work.extras:
+		var row := stack(settings,false,6)
+		var toggle := button(row,key,"check",toggle_extra.bind(key))
+		toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		toggle.size_flags_horizontal = SIZE_EXPAND_FILL
+		toggle.tooltip_text = {
+			"Foothills":"Smaller hills on the flanks of the ridge",
+			"Rivers":"Streams flowing toward the coast, a river or the map edge",
+			"Forests":"Pines and broadleaf groves below the foothills",
+			"Passes":"Dotted trails through low gaps between peaks"
+		}[key]
+		range_counts[key] = [toggle,label(row,"",13,MUTED)]
+	range_vary = button(settings,"New variation","shuffle",work.regenerate.bind(true))
+	var actions := stack(inspector,false)
+	range_cancel = button(actions,"Discard","",work.discard_range,"Discard preview (Esc)")
+	range_apply = button(actions,"Apply range","check",work.apply_range,"Accept all enabled features (Enter)")
+	range_apply.size_flags_horizontal = SIZE_EXPAND_FILL
+	range_apply.add_theme_stylebox_override("normal",box(GOLD,6,10))
+	range_apply.add_theme_color_override("font_color",INSET)
+	range_apply.add_theme_color_override("icon_normal_color",INSET)
+	refresh_range()
+
+func toggle_extra(key: String):
+	work.extras[key] = not work.extras[key]
+	work.update_preview()
+
+func refresh_range():
+	if work.tool != "Range" or not is_instance_valid(range_title):
+		return
+	var drawn := not work.range_stroke.is_empty()
+	var valid := not work.art.preview.is_empty()
+	range_title.text = ("Preview   ·   %d peaks" % work.range_plan.groups.Peaks.size()) if valid else ("Try a longer ridge on open land" if drawn else "Sketch a ridge")
+	for key in range_counts:
+		var pair: Array = range_counts[key]
+		var on: bool = work.extras[key]
+		pair[0].icon = icon("check" if on else "minus")
+		pair[0].add_theme_color_override("icon_normal_color",GOLD if on else MUTED)
+		pair[0].add_theme_color_override("font_color",LIGHT if on else MUTED)
+		pair[1].text = str(work.range_plan.groups[key].size()) if drawn and on else ("—" if on else "Off")
+	range_apply.disabled = not valid
+	range_vary.disabled = not drawn
+	range_cancel.disabled = not drawn
+	hint.text = "   Enter to apply   •   Esc to discard   •   Preview excluded from saves and exports" if valid else "   Mountain range   •   Draw over open land"
+	if valid:
+		for item in work.art.preview:
+			if item.layer in model.data.hidden:
+				hint.text = "   Applying will show the hidden layers used by this range. Press Esc to discard."
+				break
+
+func slider(parent: Node, caption: String, value: float, low: float, high: float, callback: Callable, unit := " px") -> HSlider:
+	var row := stack(parent,false)
+	label(row,caption,14,LIGHT,true)
+	var number := label(row,str(roundi(value))+unit,13,GOLD)
+	var s := HSlider.new()
+	s.min_value = low
+	s.max_value = high
+	s.value = value
+	s.focus_mode = FOCUS_NONE
+	s.custom_minimum_size.y = 24
+	s.add_theme_stylebox_override("grabber_area",box(GOLD,2,2))
+	s.value_changed.connect(func(n): number.text = str(roundi(n))+unit; callback.call(n))
+	add(parent,s)
+	return s
+
+func dropdown(parent: Node, choices: Array, current: int, callback: Callable):
+	var option := OptionButton.new()
+	for entry in choices:
+		option.add_item(entry)
+	option.selected = current
+	option.item_selected.connect(callback)
+	add(parent,option)
+
+func check(parent: Node, text: String, value: bool, callback: Callable):
+	var c := CheckBox.new()
+	c.text = text
+	c.button_pressed = value
+	c.toggled.connect(callback)
+	c.focus_mode = FOCUS_NONE
+	add(parent,c)
+
+func drawing_panel(tool: String):
+	var settings := stack(scroll(inspector),true,13,true)
+	var low := 1
+	var high := 20
+	var caption := "Width"
+	var description := ""
+	match tool:
+		"Land":
+			dropdown(settings,["Raise land","Lower land"],int(work.lower),func(i): work.lower = i==1)
+			low = 10
+			high = 340
+			caption = "Brush diameter"
+			description = "Draw islands or carve lakes. Release the brush to ink the shoreline."
+		"Forest":
+			dropdown(settings,["Mixed woodland","Evergreen forest","Broadleaf forest"],work.trees,func(i): work.trees = i)
+			slider(settings,"Density",work.density*50,10,100,func(n): work.density = n/50.0,"%")
+			low = 42
+			high = 320
+			caption = "Brush diameter"
+			description = "Sweep across land. Trees vary in size and leave room for roads, rivers, place names and buildings. Select any tree to adjust it."
+			hint.text = "   Forest brush   •   One undo removes a whole stroke"
+		"Paths":
+			var paths := ["road","trail","solid"]
+			dropdown(settings,["Dashed road","Dotted trail","Solid line"],paths.find(work.path_style),func(i): work.path_style = paths[i])
+			check(settings,"Add bridges at rivers",work.auto_bridge,func(on): work.auto_bridge = on)
+			description = "Cross an existing river to add a bridge. Turn this off to draw a ford."
+		"Rivers":
+			description = "Drag a river from its source to a lake or coast. Roads drawn across it can place bridges."
+		"Labels":
+			var styles := ["plain","region","italic","sea"]
+			dropdown(settings,["Place name","Region","Italic","Sea"],styles.find(work.label_style),func(i): work.label_style = styles[i])
+			caption = "Font size"
+			low = 10
+			high = 100
+			description = "Click to name a place. Select the label to rotate it or write atlas notes."
+		"Eraser":
+			low = 8
+			high = 180
+			caption = "Brush diameter"
+			description = "Drag over objects to remove them. To erase land, use Land and choose Lower land."
+	slider(settings,caption,work.sizes[tool],low,high,func(n): work.sizes[tool]=n)
+	paragraph(description,settings)
+
+func search_input(placeholder: String, text: String, callback: Callable):
+	var field := LineEdit.new()
+	field.placeholder_text = placeholder
+	field.text = text
+	field.clear_button_enabled = true
+	field.text_changed.connect(callback)
+	add(inspector,field)
+
+func symbol_panel():
+	search_input("Search symbols…",filter,func(term): filter = term; update_grid())
+	dropdown(inspector,["All symbols","Settlements","Terrain","Trees","Maritime"],category,func(i): category=i; update_grid())
+	symbol_grid = GridContainer.new()
+	symbol_grid.columns = 3
+	for key in ["h_separation","v_separation"]:
+		symbol_grid.add_theme_constant_override(key,8)
+	add(scroll(inspector),symbol_grid,true)
+	update_grid()
+	add(inspector,HSeparator.new())
+	slider(inspector,"Symbol size",work.sizes.Symbols,12,220,func(n): work.sizes.Symbols = n)
+	check(inspector,"Repeat while dragging",work.brush,func(on): work.brush = on)
+
+func update_grid():
+	clear(symbol_grid)
+	var categories := [[0,1,2,4,8,10,3,5,7,12,13,15,6,9,11,14],[0,1,2,3,13,14,15],[4,5,6,7],[8,9,10,11],[12,13]]
+	for idx in categories[category]:
+		var title_text: String = Art.NAMES[idx]
+		if filter != "" and filter.to_lower() not in title_text.to_lower():
+			continue
+		var b := button(symbol_grid,"","",func(): work.symbol = idx; update_grid.call_deferred(),title_text)
+		b.custom_minimum_size = Vector2(73,70)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.icon = work.art.stamp_textures[idx]
+		b.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.add_theme_constant_override("icon_max_width",65)
+		b.add_theme_stylebox_override("normal",box(Color("f6dfaa"),6,4,GOLD) if work.symbol == idx else box(Color("d6c5a2"),6,5))
+		b.add_theme_stylebox_override("hover",box(Color("f3e8ce"),6,5))
+	if not symbol_grid.get_child_count():
+		label(symbol_grid,"No matches",13,MUTED)
+
+func atlas_panel():
+	var entries := VBoxContainer.new()
+	search_input("Search names and notes…","",render_entries.bind(entries))
+	add(scroll(inspector),entries,true)
+	render_entries("",entries)
+
+func render_entries(term: String, entries: VBoxContainer):
+	clear(entries)
+	var items: Array = model.data.items
+	var indices := range(items.size())
+	indices.sort_custom(func(a,b): return items[a].get("name","") < items[b].get("name",""))
+	for i in indices:
+		var it: Dictionary = items[i]
+		if it.get("name","")=="" or (term != "" and term.to_lower() not in (it.name+" "+it.note).to_lower()):
+			continue
+		var b := button(entries,it.name,"locate-fixed",show_place.bind(i),it.note)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		b.add_theme_stylebox_override("normal",box(SURFACE))
+		if it.note:
+			var note := label(entries,it.note.replace("\n"," "),12,MUTED)
+			note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if not entries.get_child_count():
+		paragraph("No places found. Use Select to give a symbol a name.",entries)
+
+func show_place(index: int):
+	var previous := model.data.duplicate(true)
+	model.data.hidden.erase(model.data.items[index].layer)
+	model.data.hidden.erase("labels")
+	commit(previous)
+	work.locate(index)
+
+func begin_field(control: Control):
+	end_field()
+	active_field = control
+	edit_start = model.data.duplicate(true)
+
+func end_field():
+	if active_field:
+		active_field = null
+		commit(edit_start)
+		edit_start = {}
+
+func field_changed(item: Dictionary, control: Control, prop: String):
+	if control != active_field:
+		begin_field(control)
+	if prop=="name" and item.layer=="labels" and control.text.strip_edges().is_empty():
+		return
+	item[prop] = control.text
+	autosave.start()
+	work.refresh()
+
+func selection_panel():
+	var idx := work.selected
+	if idx < 0:
+		paragraph("Click an object to edit it. Drag to move it. Name a place to add it to your atlas.")
+		check(inspector,"Show compass",model.data.compass,func(on):
+			var prev := model.data.duplicate(true)
+			model.data.compass = on
+			commit(prev))
+		return
+	var item: Dictionary = model.data.items[idx]
+	var panel := stack(scroll(inspector),true,9,true)
+	label(panel,Art.NAMES[int(item.id)] if item.layer=="symbols" else item.layer.capitalize(),14,GOLD)
+	if item.layer in ["symbols","labels"]:
+		label(panel,"Place name",13)
+		var name_input := LineEdit.new()
+		name_input.text = item.name
+		name_input.placeholder_text = "Name this place"
+		name_input.max_length = 60
+		add(panel,name_input)
+		label(panel,"Atlas notes",13)
+		var notes := TextEdit.new()
+		notes.text = item.note
+		notes.placeholder_text = "History, rumors, characters…"
+		notes.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+		notes.custom_minimum_size.y = 105
+		add(panel,notes)
+		name_input.text_changed.connect(func(_t): field_changed(item,name_input,"name"))
+		name_input.text_submitted.connect(func(_t): name_input.release_focus())
+		notes.text_changed.connect(func():
+			if notes.text.length()>4000:
+				notes.text=notes.text.left(4000)
+				hint.text = "   Notes are limited to 4,000 characters."
+			field_changed(item,notes,"note"))
+		for control in [name_input,notes]:
+			control.focus_entered.connect(begin_field.bind(control))
+			control.focus_exited.connect(end_field)
+		paragraph("Notes are excluded from PNG exports.",panel)
+	var path: bool = item.layer in ["rivers","paths"]
+	if path:
+		check(panel,"Edit bends",false,func(on):
+			work.edit_bends=on
+			work.overlay.queue_redraw())
+		paragraph("Drag a handle to move it. Double-click the line to add a bend or right-click a handle to remove it. Turn off Edit bends to move the whole line.",panel)
+	if item.layer=="labels" or item.layer=="paths":
+		var options := ["plain","region","italic","sea"] if item.layer=="labels" else ["road","trail","solid"]
+		dropdown(panel,options,options.find(item.style),func(index):
+			var prev := model.data.duplicate(true)
+			item.style = options[index]
+			commit(prev))
+	adjust(panel,item,"size","Width" if path else "Size",1 if path else 8,20 if path else (100 if item.layer=="labels" else 300))
+	if item.layer=="labels":
+		adjust(panel,item,"angle","Rotation",-180,180)
+	button(panel,"Delete","trash-2",remove_selected)
+
+func adjust(panel: Node, item: Dictionary, key: String, caption: String, low: int, high: int):
+	var start := {}
+	var range_control := slider(panel,caption,item[key],low,high,func(v):
+		if not start.has("doc"):
+			start.doc = model.data.duplicate(true)
+		item[key] = v
+		work.refresh()
+		if not start.has("drag"):
+			commit(start.doc)
+			start.clear(),"°" if key=="angle" else " px")
+	range_control.drag_started.connect(func(): start.drag = true)
+	range_control.drag_ended.connect(func(_did_change):
+		if start.has("doc"):
+			commit(start.doc)
+		start.clear())
+
+func remove_selected():
+	if work.selected < 0:
+		return
+	end_field()
+	var prev := model.data.duplicate(true)
+	model.data.items.remove_at(work.selected)
+	choose("Select")
+	commit(prev)
+
+func toggle_layer(key: String):
+	end_field()
+	if key=="land" and work.tool=="Range":
+		work.discard_range()
+	var prior := model.data.duplicate(true)
+	if key in model.data.hidden:
+		model.data.hidden.erase(key)
+	else:
+		model.data.hidden.append(key)
+	if work.selected >= 0:
+		choose("Select")
+	commit(prior)
+
+func sync():
+	title.text = model.data.name
+	get_window().title = model.data.name+" · Quillmere"
+	back.disabled = model.undo.is_empty()
+	forward.disabled = model.redo.is_empty()
+	for i in layer_buttons.size():
+		layer_buttons[i].icon = icon("eye-off" if Document.LAYERS[i] in model.data.hidden else "eye")
+	work.refresh()
+
+func commit(prior: Dictionary, message := ""):
+	if model.commit(prior):
+		autosave.start()
+		status.text = "Saving…"
+		sync()
+	if message != "":
+		hint.text = "   "+message
+
+func save_draft():
+	status.text = "Saved locally" if model.save(draft_path) else "Draft failed · use Save"
+
+func flush_draft():
+	if not autosave.is_stopped():
+		autosave.stop()
+		save_draft()
+
+func history(reverse: bool):
+	end_field()
+	if work.tool=="Range" and not work.range_stroke.is_empty():
+		work.discard_range()
+		return
+	if work.down or not model.history(reverse):
+		return
+	choose(work.tool)
+	sync()
+	autosave.start()
+
+func replace(doc: Dictionary):
+	end_field()
+	var prior := model.data
+	model.replace(doc)
+	choose("Symbols" if doc.items.size() else "Land")
+	commit(prior)
+	work.fit()
+
+func ask(caption: String, value: String, action: Callable):
+	var popup := ConfirmationDialog.new()
+	popup.title = caption
+	popup.ok_button_text = "Apply"
+	var field := LineEdit.new()
+	field.text = value
+	field.max_length = 60
+	field.placeholder_text = caption
+	field.custom_minimum_size.x = 360
+	popup.add_child(field)
+	add_child(popup)
+	popup.register_text_enter(field)
+	popup.confirmed.connect(func():
+		if not field.text.strip_edges().is_empty():
+			action.call(field.text.strip_edges()))
+	popup.visibility_changed.connect(func():
+		if not popup.visible: popup.queue_free())
+	popup.popup_centered()
+	field.select_all()
+	field.grab_focus()
+
+func new_label(p: Vector2):
+	ask("Add label","",func(text):
+		var prev := model.data.duplicate(true)
+		model.data.hidden.erase("labels")
+		model.data.items.append({"layer":"labels","size":work.sizes.Labels,"name":text,"x":p.x,"y":p.y,"style":work.label_style,"angle":0,"note":""})
+		commit(prev)
+		choose("Select",model.data.items.size()-1))
+
+func project_menu(id: int):
+	end_field()
+	match id:
+		0:
+			var popup := preload("res://new_map.gd").new()
+			add_child(popup)
+			popup.create_panel(self)
+		1: files("open")
+		2: files("save")
+		3: ask("Rename map",model.data.name,func(text):
+			var prev := model.data.duplicate(true)
+			model.data.name = text
+			commit(prev))
+		4: replace(Document.read("res://elden.quill"))
+
+func export_options():
+	var popup := ConfirmationDialog.new()
+	popup.title = "Export visible layers"
+	popup.ok_button_text = "Choose PNG location"
+	var options := OptionButton.new()
+	options.add_item("2800 × 2100 px")
+	options.add_item("1400 × 1050 px")
+	options.custom_minimum_size.x = 360
+	popup.add_child(options)
+	add_child(popup)
+	popup.confirmed.connect(func():
+		export_factor = 2-options.selected
+		files("png"))
+	popup.visibility_changed.connect(func():
+		if not popup.visible: popup.queue_free())
+	popup.popup_centered()
+
+func files(mode: String):
+	end_field()
+	dialog = FileDialog.new()
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.use_native_dialog = true
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE if mode=="open" else FileDialog.FILE_MODE_SAVE_FILE
+	dialog.title = {"open":"Open Quillmere project","save":"Save Quillmere project","png":"Export map image"}[mode]
+	var ext := "png" if mode=="png" else "quill"
+	dialog.add_filter("*."+ext,"PNG image" if mode=="png" else "Quillmere project")
+	add_child(dialog)
+	dialog.current_dir = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	if mode!="open":
+		dialog.current_file = model.data.name.validate_filename()+"."+ext
+	dialog.file_selected.connect(on_file.bind(mode))
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered_ratio(0.7)
+
+func on_file(path: String, mode: String):
+	if is_instance_valid(dialog):
+		dialog.queue_free()
+	if mode=="open":
+		var doc := Document.read(path)
+		if doc.is_empty():
+			hint.text = "   Could not open this file. Choose a valid v1 project under 12 MB."
+			return
+		replace(doc)
+	elif mode=="save":
+		if not path.to_lower().ends_with(".quill"):
+			path += ".quill"
+		hint.text = "   Saved "+path if model.save(path) else "   Could not save. Try a writable folder."
+	else:
+		if not path.to_lower().ends_with(".png"):
+			path += ".png"
+		var result := await work.export_png(path,export_factor)
+		hint.text = "   Exported "+path if result==OK else "   Export failed. Try a writable folder."
+
+func help():
+	var popup := AcceptDialog.new()
+	popup.title = "Using Quillmere"
+	popup.dialog_text = "Click the map title to start, rename or open a project.\nSave a .quill file to keep a copy. Autosave keeps one local draft.\n\nV   Select and edit         H   Pan         L   Land\nR   Rivers                        P   Paths      B   Forest brush\nS   Symbols                    T   Labels     E   Eraser\nA   Search the atlas       F   Fit map   Tab   Inspector\n\nHold Space and drag to pan. Scroll to zoom.\nCtrl Z to undo a whole stroke. Ctrl Shift Z to redo.\nCtrl S to save. Ctrl O to open."
+	popup.dialog_text += "\n\nM   Mountain range     Enter   Apply     Esc   Discard"
+	add_child(popup)
+	popup.visibility_changed.connect(func():
+		if not popup.visible: popup.queue_free())
+	popup.popup_centered()
+
+func _input(e: InputEvent):
+	if not e is InputEventKey or not e.pressed or e.echo or work.down:
+		return
+	if e.ctrl_pressed and e.keycode in [KEY_S,KEY_O]:
+		files("save" if e.keycode == KEY_S else "open")
+	elif get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit:
+		if e.keycode == KEY_ESCAPE:
+			get_viewport().gui_release_focus()
+		return
+	elif e.ctrl_pressed:
+		if e.keycode in [KEY_Z,KEY_Y]:
+			history(e.keycode==KEY_Z and not e.shift_pressed)
+	elif work.tool=="Range" and e.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+		work.apply_range()
+	elif work.tool=="Range" and e.keycode==KEY_ESCAPE and not work.range_stroke.is_empty():
+		work.discard_range()
+	elif e.keycode in KEYS:
+		choose(TOOLS.keys()[KEYS.find(e.keycode)])
+	else:
+		match e.keycode:
+			KEY_F: work.fit()
+			KEY_A: choose("Atlas")
+			KEY_TAB: toggle_sidebar()
+			KEY_ESCAPE: choose("Select")
+			KEY_DELETE: remove_selected()
+			KEY_SLASH: help()
+			_: return
+	get_viewport().set_input_as_handled()
+
+func _notification(what):
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		work.finish()
+		end_field()
+		flush_draft()

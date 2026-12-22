@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    />
+    <title>Quillmere</title>
+    <link rel="stylesheet" href="editor.css" />
+    <link rel="icon" href="assets/quill.svg" />
+    <script defer src="assets/icons.js"></script>
+    <script defer src="assets/symbols.js"></script>
+    <script defer src="world.js"></script>
+    <script defer src="terrain.js"></script>
+    <script defer src="art.js"></script>
+    <script defer src="editor.js"></script>
+  </head>
+  <body>
+    <header>
+      <div id="brand"><img src="assets/quill.svg" alt="" />Quillmere</div>
+      <i></i>
+      <div id="project">
+        <button id="file" aria-expanded="false">
+          <span id="name"></span><b data-icon="chevron-down"></b>
+        </button>
+        <div id="menu" hidden>
+          <button id="rename"><b data-icon="pencil"></b>Rename map</button>
+          <button id="new"><b data-icon="file-plus-2"></b>New map</button>
+          <button id="open"><b data-icon="folder-open"></b>Open project<kbd>Ctrl O</kbd></button>
+          <button id="example"><b data-icon="map"></b>Load example</button>
+        </div>
+      </div>
+      <i></i>
+      <button id="undo" title="Undo (Ctrl Z)" data-icon="undo-2"></button>
+      <button id="redo" title="Redo (Ctrl Shift Z)" data-icon="redo-2"></button>
+      <span class="spacer"></span>
+      <span id="status" title="Draft stored on this device"></span>
+      <button id="atlas" title="World atlas (A)"><b data-icon="book-open"></b><span>Atlas</span></button>
+      <i></i>
+      <button id="save" title="Save editable project (Ctrl S)">
+        <b data-icon="save"></b><span>Save</span>
+      </button>
+      <button id="export" class="primary"><b data-icon="download"></b><span>Export</span></button>
+    </header>
+    <main>
+      <nav aria-label="Tools">
+        <div id="tools"></div>
+        <div class="spacer"></div>
+        <button id="help" title="Help and shortcuts (?)" data-icon="circle-help"></button>
+      </nav>
+      <section id="viewport" aria-label="Map editor">
+        <div id="paper">
+          <canvas id="map" width="2800" height="2100" aria-label="Editable map"></canvas>
+          <canvas id="overlay" width="2800" height="2100"></canvas>
+        </div>
+        <div id="zoom">
+          <button title="Zoom out (-)" id="less" data-icon="minus"></button>
+          <button title="Reset zoom (0)" id="percent">100%</button>
+          <button title="Zoom in (+)" id="more" data-icon="plus"></button>
+          <i></i><button id="fit" title="Fit entire map (F)" data-icon="scan"></button>
+        </div>
+        <button id="show" title="Show inspector (Tab)" data-icon="panel-right-open" hidden></button>
+        <div id="toast" role="status" hidden></div>
+      </section>
+      <aside>
+        <div class="heading">
+          <h2 id="title">Symbols</h2>
+          <button id="hide" data-icon="panel-right-close" title="Hide inspector (Tab)"></button>
+        </div>
+        <div id="panel"></div>
+        <div id="layers"></div>
+      </aside>
+    </main>
+    <input hidden type="file" id="load" accept=".quill,.json" />
+    <dialog><form></form></dialog>
+  </body>
+</html>

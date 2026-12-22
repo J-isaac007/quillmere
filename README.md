@@ -1,0 +1,51 @@
+# Quillmere
+
+Quillmere is an offline fantasy map editor for Windows, built in Godot 4.8 with GDScript. A named symbol or label doubles as an atlas entry. Moving it carries its notes with it. Searching the atlas finds words in both names and notes.
+
+[Feature roadmap](ROADMAP.md) · [Editor design proposal](design/README.md) · [Product plan](PLAN.md) · [Wonderdraft comparison](reports/Wonderdraft%20features%20and%20Quillmere%20roadmap.md) · [Godot project](godot/project.godot) · [Build and test instructions](GODOT.md)
+
+## Open the editor
+
+Launch [Quillmere for Windows](dist/Godot/Quillmere.exe). This local unsigned development build contains the editor, fonts, map and artwork in a single executable.
+
+**Moving from the original app** — Open the [Electron version](dist/Quillmere/Quillmere.exe) and click **Save** to write a `.quill` file. In Godot, click the map title and choose **Open project**. Save a separate copy until you have reviewed the result. The editors use separate local drafts. Project data transfers between them, though paper texture, coast shading and text metrics can differ.
+
+The first launch opens **The Elden Isles**. Click **Atlas**, search for “salt” and choose Westhaven. Edit the town's history, drag the village to another part of the coast, then press **F** to see the whole map.
+
+## Draw a mountain range in 0.3
+
+1. Choose **New map** from the map title menu. Keep **Island**, choose **Archipelago**, or start with **Blank ocean** and paint land. Reuse an island seed to get the same coastline in this build.
+2. Press **M** and drag a ridge across open land. Try a stroke about half the width of the island. Adjust **Peak size** or choose **New variation** to reroll the preview.
+3. Toggle **Foothills**, **Rivers**, **Forests** and **Passes**. Each switch filters the same proposal, preserving the positions of the other features. Short or crowded strokes may leave some counts at zero. Passes appear as dotted trails.
+4. Press **Enter** to place the range or **Esc** to discard it. Drawing again or changing tools discards the previous preview. Only applied features appear in saved projects and exported images. Applying shows any hidden layers used by the generated items. **Ctrl Z** removes the whole range in one step.
+5. Press **V** and select a river or pass. Turn on **Edit bends** to drag handles, double-click a segment to insert a point or right-click a handle to remove one. Zoom in to separate nearby handles. Turn off **Edit bends** to move the whole line.
+
+The generator uses map geometry and distance to open water, river lines and sheet edges. It doesn't calculate elevation or simulate rainfall. Passes reserve gaps between peaks, so a gap may remain after turning the dotted trail off. Applied features become editable objects. There is no live link to the original ridge.
+
+Open [The Stormspine](examples/Stormspine.quill) from **Open project** to explore the result or [view the exported map](examples/Stormspine.png).
+
+## Draw a new world
+
+1. Use **Save** to keep a copy of your current project. Open the map title menu and choose **New map**. For manual drawing choose **Blank ocean**.
+2. Drag with **Land → Raise** to paint an island. Switch to **Lower** to carve lakes and bays. Release the mouse to let the shoreline render.
+3. Draw waterways with **Rivers** and then roads with **Paths**. Leave **Add bridges at rivers** on to stamp bridges at crossings. Switch it off for a ford. Bridges are individual symbols. Moving a road later leaves its bridges in place.
+4. Press **B** for **Forest**. Set the mix, density and brush diameter. Sweep across a shoreline or road and see where the brush leaves gaps. It considers existing terrain, paths, waterways, names and symbols, including hidden objects. Press **Ctrl Z** once to remove the entire stroke. Use **Symbols** for exact placement or enable **Repeat while dragging** for an unrestricted brush.
+5. Pick **Select** and click a symbol to name it, resize it or add notes. **Labels** adds independent lettering for regions, seas and other features. Click empty space with Select to change compass visibility.
+6. Toggle layers to control what appears on the map. **Export** writes a PNG of the entire sheet at 1400 × 1050 or 2800 × 2100. Hidden layers and atlas notes stay out of the image.
+
+**Saved locally** refers to one automatic draft on this device. Use **Save** to write a separate editable `.quill` project. The map title menu includes **Open project** and **Load example**. Projects include all notes in plain text. Share the PNG to keep notes private. Undo history only lasts for the current session.
+
+Hold **Space** and drag to pan. Scroll to zoom. Press **?** for shortcuts. The initial release uses one landscape sheet size, one paper style, five fixed layers and 16 built-in stamps.
+
+## Original Electron version
+
+These commands run the original editor kept for compatibility checks. For native development, open `godot/project.godot` in Godot 4.8 and press F5. The original version uses plain HTML, CSS and JavaScript. You can also open `index.html` directly in a modern desktop Chromium browser. The browser and desktop app store separate drafts.
+
+- Install Node.js and run `npm ci`. The initial install and Electron runtime download require a connection.
+- Run `npm start` for the desktop editor.
+- Run `npm test` to exercise the editor in headless Edge. Set the CHANNEL environment variable to chrome to use Chrome.
+- On Windows, run `npm run portable` to rebuild the app folder, then `node tests/desktop.cjs` to smoke-test the executable with an isolated profile.
+
+The editable map model and sample world live in `world.js`. The terrain renderer in `terrain.js` derives coastlines and shallow water from land strokes. The drawing and hit testing code lives in `art.js`. The controls, atlas, history and project format live in `editor.js`.
+
+The [symbol artwork](assets/symbols.png) was generated for this project. Its [prompt](assets/ART.md) and the licenses for the bundled fonts and Lucide icons are under `assets/`. The same sheet is embedded as a data URL in `assets/symbols.js` so a locally opened editor can export the canvas offline.

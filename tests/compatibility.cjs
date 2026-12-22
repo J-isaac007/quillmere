@@ -1,0 +1,35 @@
+// Run after the Godot model and editor tests. Use the actual v1 reader without a browser.
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const read = path => fs.readFileSync(path,'utf8');
+const editor = read('editor.js');
+const validation = editor.slice(editor.indexOf('function parseMap('),editor.indexOf("$('#open').onclick"));
+const labels = editor.match(/const labelOptions = [^;]*;/)[0];
+const parse = vm.runInNewContext([read('world.js'),labels,validation,'parseMap'].join('\n'));
+const original = parse(read('godot/elden.quill'));
+const restored = parse(read('.build/roundtrip.quill'));
+// Godot and JS may parse the last decimal place differently. Keep integers exact.
+let maxError = 0;
+function compare(a,b) {
+  if (typeof a === 'number' && !Number.isInteger(a)) {
+    maxError = Math.max(maxError, Math.abs(a-b));
+    assert.ok(Math.abs(a-b) < 1e-8);
+  } else if (a && typeof a === 'object') {
+    assert.equal(Array.isArray(a),Array.isArray(b));
+    assert.deepEqual(Object.keys(a).sort(),Object.keys(b).sort());
+    for (const key of Object.keys(a)) compare(a[key],b[key]);
+  } else {
+    assert.equal(a,b);
+  }
+}
+compare(original,restored);
+console.log('Largest numeric round-trip difference',maxError);
+const changed = parse(read('.build/editor-draft.quill'));
+assert.ok(changed.items.some(item=>item.id===14));
+assert.ok(changed.terrain.length > 0);
+const range = parse(read('.build/stormspine.quill'));
+assert.ok([4,6,8].every(id => range.items.some(item => item.id === id)));
+assert.ok(range.items.some(item => item.style === 'trail'));
+assert.ok(range.items.some(item => item.layer === 'rivers'));
+console.log('PASS: v1 reader accepted the unchanged map, the native draft and the mountain range.');
