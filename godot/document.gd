@@ -11,9 +11,12 @@ var data: Dictionary
 var undo: Array = []
 var redo: Array = []
 var last_backup := ""
+# Session state travels with undo snapshots, never with the saved artwork.
+# Replace this set on each new stroke so older snapshots keep their own IDs.
+var last_stroke := {}
 
 static func blank(title: String) -> Dictionary:
-	return {"version":1, "name":title, "terrain":[], "items":[], "hidden":[], "compass":true}
+	return {"version":1, "name":title, "terrain":[], "items":[], "hidden":[], "compass":true, "layer_stack":Layers.defaults(true)}
 
 static func valid_number(n, low: float, high: float) -> bool:
 	return (typeof(n) in [TYPE_FLOAT, TYPE_INT]) and n >= low and n <= high
@@ -59,6 +62,8 @@ static func valid(d) -> bool:
 			return false
 		if it.has("edit_group") and (not valid_number(it.edit_group,1,2147483647) or int(it.edit_group)!=it.edit_group):
 			return false
+		if it.has("stamp_anchor") and (it.get("layer")!="symbols" or it.stamp_anchor not in ["center","base"]): return false
+		if it.has("stamp_depth") and (it.get("layer")!="symbols" or it.stamp_depth not in ["front","back"]): return false
 		if it.get("layer") in ["rivers","paths"]:
 			if not valid_points(it.get("points")) or it.get("name","") != "":
 				return false
@@ -78,6 +83,9 @@ static func valid(d) -> bool:
 		else:
 			return false
 	return Generation.valid(d)
+
+static func can_store(doc: Dictionary) -> bool:
+	return valid(doc) and JSON.stringify(doc,"",false,true).to_utf8_buffer().size()<=12000000
 
 static func read(path: String) -> Dictionary:
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -138,6 +146,11 @@ func replace(next: Dictionary):
 	data = next
 	land.rebuild(data.terrain)
 
+func remember_stroke(first: int):
+	last_stroke = {}
+	for i in range(first,data.items.size()):
+		last_stroke[data.items[i].object_id] = true
+
 func commit(before: Dictionary, replacing := false) -> bool:
 	if before == data:
 		return false
@@ -146,7 +159,7 @@ func commit(before: Dictionary, replacing := false) -> bool:
 	# Differences between the two documents aren't manual changes to the new file.
 	if not replacing:
 		Generation.reconcile(data,before)
-	undo.push_back(before)
+	undo.push_back({"data":before,"stroke":last_stroke})
 	if undo.size() > HISTORY:
 		undo.pop_front()
 	redo.clear()
@@ -157,11 +170,12 @@ func history(back: bool) -> bool:
 	if source.is_empty():
 		return false
 	var target := redo if back else undo
-	target.append(data)
+	target.append({"data":data,"stroke":last_stroke})
 	var next: Dictionary = source.pop_back()
-	if next.terrain != data.terrain:
-		land.rebuild(next.terrain)
-	data = next
+	if next.data.terrain != data.terrain:
+		land.rebuild(next.data.terrain)
+	data = next.data
+	last_stroke = next.stroke
 	return true
 
 static func point(it: Dictionary) -> Vector2:
@@ -229,50 +243,63 @@ func add_bridges(road: Dictionary) -> int:
 var lines: Array = []
 var obstacles: Array[Vector3] = []
 var names: Array[Rect2] = []
+var clearance := {}
 
-func prepare_forest(label_bounds: Array[Rect2]):
+func prepare_forest(label_bounds: Array[Rect2], slots = null):
 	lines.clear()
 	obstacles.clear()
 	names = label_bounds
 	for it in data.items:
 		if it.layer in ["paths","rivers"]:
+			if slots!=null: slots[it.object_id] = lines.size()
 			lines.append([line(it),it.size * 0.5 + 3.0])
 		elif it.layer == "symbols":
+			if slots!=null: slots[it.object_id] = obstacles.size()
 			obstacles.append(Vector3(it.x,it.y,it.size * (0.2 if it.id in [8,9,10,11] else 0.53)))
 
 func free_ground(p: Vector2, r: float) -> bool:
 	if not land.contains(p):
 		return false
 	for dir in [Vector2.RIGHT,Vector2.LEFT,Vector2.UP,Vector2.DOWN]:
-		if not land.contains(p+dir*r):
-			return false
+		if not land.contains(p+dir*r): return false
+	if clearance.has("shore"):
+		for i in 8:
+			var dir := Vector2.from_angle(i*TAU/8.0)
+			for step in range(0,ceili(clearance.shore),4):
+				if not land.contains(p+dir*(r+clearance.shore-step)): return false
 	for region in names:
-		if region.grow(r).has_point(p):
+		if region.grow(r+clearance.get("labels",0)).has_point(p):
 			return false
+	var gap: float = r+clearance.get("symbols",0)
 	for ob in obstacles:
-		if p.distance_squared_to(Vector2(ob.x,ob.y)) < pow(r+ob.z,2):
+		if p.distance_squared_to(Vector2(ob.x,ob.y)) < pow(gap+ob.z,2):
 			return false
 	for route in lines:
-		if near_line(p,route[0],route[1]+r):
+		if near_line(p,route[0],route[1]+r+clearance.get("routes",0)):
 			return false
 	return true
+
+func tree_candidate(center: Vector2, radius: float, kind: int, rng: RandomNumberGenerator) -> Array:
+	var offset := Vector2.from_angle(rng.randf()*TAU) * sqrt(rng.randf()) * radius
+	var p := center + offset
+	var size := rng.randf_range(24,44) * (1.0-0.22*offset.length()/radius)
+	if not free_ground(p,size*0.43):
+		return []
+	var tree := 8 if kind == 1 else 10
+	if kind == 0:
+		tree = 8 if rng.randf() < 0.56 else 10
+	if tree == 8 and rng.randf() < 0.35:
+		tree = 9
+	return [tree,p,size]
 
 func plant(center: Vector2, radius: float, density: float, kind: int, rng: RandomNumberGenerator) -> int:
 	var planted: Array = []
 	var count := ceili(PI * radius * radius * density / 600.0)
 	for i in count:
-		var offset := Vector2.from_angle(rng.randf()*TAU) * sqrt(rng.randf()) * radius
-		var p := center + offset
-		var size := rng.randf_range(24,44) * (1.0-0.22*offset.length()/radius)
-		if not free_ground(p,size*0.43):
-			continue
-		var tree := 8 if kind == 1 else 10
-		if kind == 0:
-			tree = 8 if rng.randf() < 0.56 else 10
-		if tree == 8 and rng.randf() < 0.35:
-			tree = 9
-		obstacles.append(Vector3(p.x,p.y,size*0.2))
-		planted.append([tree,p,size])
+		var tree := tree_candidate(center,radius,kind,rng)
+		if not tree.is_empty():
+			obstacles.append(Vector3(tree[1].x,tree[1].y,tree[2]*0.2))
+			planted.append(tree)
 	planted.sort_custom(func(a,b): return a[1].y < b[1].y)
 	for t in planted:
 		stamp(t[0],t[1],t[2])

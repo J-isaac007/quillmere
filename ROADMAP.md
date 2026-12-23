@@ -2,7 +2,7 @@
 
 **Product goal** — A first-time mapmaker can turn a sketch into a shareable fantasy map in ten minutes. An experienced cartographer can revise any detail without sacrificing the rest of the illustration.
 
-**Status** — 0.4 is in development. The Windows build includes layer management, multi-object editing and selective terrain previews in the existing dark editor. The 0.3 build remains available separately. Later milestones are proposals.
+**Status** — 0.4 is in development. The Windows build includes layer management, multi-object editing, selective terrain previews and regeneration of saved groups in the existing dark editor. The 0.3 build remains available separately. Later milestones are proposals.
 
 ## Release sequence
 
@@ -46,11 +46,15 @@ Try [The Stormspine](examples/Stormspine.quill) or inspect the [range preview](e
 
 **Selection and batch editing** — The [Select inspector](examples/Multiple-selection.png) now supports rectangle and lasso selection, adding and subtracting, type filters and selecting all visible matches. Move, nudge, duplicate, copy, paste, delete, align, scale, rotate, mirror, group, ungroup or change stacking order within a layer. Selection stays out of exports. Saved groups and symbol transforms use optional v1 fields.
 
-**Remaining selection work** — Last-stroke selection, cycling through overlapping objects, type-filtered erasing, building anchors and automatic depth sorting are still planned.
+**Selection and correction** — Recall the last drawing stroke with Ctrl Shift A. Click again or use N and Shift N to cycle through overlapping objects in layer order. The eraser has an independent type filter. Hidden and locked artwork stays protected.
+
+**Building anchors and depth** — [Place buildings](examples/Symbol-anchors.png) by their base or center. Change anchors individually or in a batch, align foundations and resize around the anchor. [Automatic depth sorting](examples/Building-depth.png) draws lower anchors in front on the same layer. Front and back overrides, picking and PNG exports use the same order. Existing maps keep manual stacking by default.
 
 **First development build** — Keep the original dark workspace. In the [Range inspector](examples/Range-variation.png), reroll forests or foothills independently, or keep peaks and passes while regenerating the surrounding terrain. Swap the last two previews or compare either with the underlying map. The inspector retains excluded counts and has a restore button when hidden.
 
-**Scope** — Rerolling still happens before applying a ridge. The saved records now support identifying the original objects and tracking manual changes. Post-placement regeneration, individual pins, editable ridge spines and local regeneration remain planned. The [design studies](design/README.md) are archived references.
+**After placement** — The [regeneration preview](examples/Regeneration.png) varies linked mountain ranges and forest strokes. Select a group, category or subset. Pin features, river sources or outlets. The preview highlights changes and counts skipped objects. Hand edits, pins, detached objects and hidden or locked layers stay intact. Apply creates one undo step.
+
+**Terrain controls** — Drag, add or remove [ridge handles](examples/Ridge-edit.png). [Paint a mask](examples/Painted-mask.png) to restrict changes and erase pockets to protect them. Add independent spacing around symbols, routes, labels and shores. These settings persist with each group and share the regeneration undo step. Current variations keep the existing member count. The [design studies](design/README.md) are archived references.
 
 ### Usability goals within the existing editor
 

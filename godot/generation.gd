@@ -70,12 +70,29 @@ static func group_of(doc: Dictionary, object_id: String) -> String:
 			return key
 	return ""
 
+static func pinned(group: Dictionary, uid: String, part := "feature") -> bool:
+	return group.get("pins",{}).get(uid,{}).has(part)
+
+static func set_pin(group: Dictionary, uid: String, part: String, enabled: bool):
+	if enabled:
+		if not group.has("pins"): group.pins = {}
+		if not group.pins.has(uid): group.pins[uid] = {}
+		group.pins[uid][part] = true
+	elif pinned(group,uid,part):
+		group.pins[uid].erase(part)
+		if group.pins[uid].is_empty(): group.pins.erase(uid)
+		if group.pins.is_empty(): group.erase("pins")
+
+static func remove_member(group: Dictionary, uid: String):
+	group.members.erase(uid)
+	group.edited.erase(uid)
+	group.get("pins",{}).erase(uid)
+
 static func detach(doc: Dictionary, key: String, indices: Array):
 	var group: Dictionary = doc.generation_groups[key]
 	for idx in indices:
 		var object_id: String = doc.items[idx].object_id
-		group.members.erase(object_id)
-		group.edited.erase(object_id)
+		remove_member(group,object_id)
 	if group.members.is_empty():
 		doc.generation_groups.erase(key)
 
@@ -95,13 +112,13 @@ static func reconcile(doc: Dictionary, before: Dictionary):
 		var group: Dictionary = doc.generation_groups[key]
 		for uid in group.members.keys():
 			if not current.has(uid):
-				group.members.erase(uid)
-				group.edited.erase(uid)
+				remove_member(group,uid)
 			elif prior.has(uid) and not group.edited.has(uid) and prior[uid]!=current[uid]:
 				var previous: Dictionary = prior[uid].duplicate()
 				var next: Dictionary = current[uid].duplicate()
-				previous.erase("edit_group")
-				next.erase("edit_group")
+				for field in ["edit_group","stamp_depth","stamp_anchor"]:
+					previous.erase(field)
+					next.erase(field)
 				if previous!=next:
 					group.edited[uid] = true
 		if group.members.is_empty():
@@ -113,11 +130,41 @@ static func number(n, lo: float, hi: float) -> bool:
 static func valid_seed(n) -> bool:
 	return number(n,0,4294967295) and n==int(n)
 
+const MARGINS := {"symbols":"Symbols","routes":"Roads & rivers","labels":"Labels","shore":"Shoreline"}
+
+static func valid_controls(group: Dictionary) -> bool:
+	var margins = group.get("clearance",{})
+	if not margins is Dictionary: return false
+	for key in margins:
+		if not MARGINS.has(key) or not number(margins[key],0,40): return false
+	if group.has("spine"):
+		var spine = group.spine
+		if group.get("kind")!="range" or not spine is Array or spine.size()<4 or spine.size()%2: return false
+		for value in spine:
+			if not number(value,-9999,9999): return false
+	var mask = group.get("mask",[])
+	if not mask is Array: return false
+	var cost := 0.0
+	for brush in mask:
+		if not brush is Dictionary or not brush.get("erase") is bool or not number(brush.get("diameter"),24,400):
+			return false
+		var path = brush.get("points")
+		if not path is Array or path.size()<2 or path.size()%2: return false
+		var last := Vector2.ZERO
+		for i in range(0,path.size(),2):
+			if not number(path[i],0,1400) or not number(path[i+1],0,1050): return false
+			var p := Vector2(path[i],path[i+1])
+			cost += brush.diameter*0.5 + (last.distance_to(p)*2.0 if i>0 else 0.0)
+			if cost>3000000: return false
+			last = p
+	return true
+
 static func valid_recipe(group) -> bool:
 	if not group is Dictionary or group.get("generator_version")!=1:
 		return false
 	if not group.get("name") is String or group.name.strip_edges().is_empty() or group.name.length()>60:
 		return false
+	if not valid_controls(group): return false
 	if not valid_seed(group.get("seed")) or not group.get("settings") is Dictionary:
 		return false
 	if not group.get("stroke") is Array or group.stroke.size()<2 or group.stroke.size()%2:
@@ -166,6 +213,13 @@ static func valid(doc: Dictionary) -> bool:
 			if group.kind=="forest" and category!="Forests": return false
 			if group.kind=="range" and category!="Peaks" and not group.settings.extras[category]: return false
 			claimed[uid] = true
+		var pins = group.get("pins",{})
+		if not pins is Dictionary: return false
+		for uid in pins:
+			if not group.members.has(uid) or not pins[uid] is Dictionary or pins[uid].is_empty(): return false
+			for part in pins[uid]:
+				if part!="feature" and (group.members[uid]!="Rivers" or part not in ["source","outlet"]): return false
+				if not pins[uid][part] is bool or not pins[uid][part]: return false
 		for uid in group.edited:
 			if not group.members.has(uid) or group.edited[uid]!=true: return false
 	return true

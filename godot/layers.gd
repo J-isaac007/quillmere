@@ -15,10 +15,12 @@ var solo := ""
 static func entry(key: String, title: String, folder := false) -> Dictionary:
 	return {"key":key,"title":title,"folder":folder,"parent":"","locked":false,"opacity":100,"hidden":false}
 
-static func defaults() -> Array:
+static func defaults(new_map := false) -> Array:
 	var result := []
 	for key in BUILTINS:
-		result.append(entry(key,key.capitalize()))
+		var row := entry(key,key.capitalize())
+		if new_map and key=="symbols": row.auto_depth = true
+		result.append(row)
 	return result
 
 static func valid(doc: Dictionary) -> bool:
@@ -38,6 +40,8 @@ static func valid(doc: Dictionary) -> bool:
 			if not row.get(field) is bool:
 				return false
 		if not typeof(row.get("opacity")) in [TYPE_INT,TYPE_FLOAT] or not (row.opacity>=0 and row.opacity<=100):
+			return false
+		if row.has("auto_depth") and (not row.auto_depth is bool or row.folder or (row.key in BUILTINS and row.key!="symbols")):
 			return false
 		if row.key in BUILTINS and row.folder:
 			return false
@@ -101,6 +105,9 @@ func within(key: String, ancestor: String) -> bool:
 		key = rows[key].parent
 	return false
 
+func auto_depth(key: String) -> bool:
+	return rows[key].get("auto_depth",false)
+
 func editable(key: String) -> bool:
 	return alpha.get(key,0)>0 and not locked[key]
 
@@ -142,6 +149,9 @@ func change(doc: Dictionary, key: String, action: String, value = null) -> Strin
 				return key
 			row.hidden = not row.hidden
 		"lock": row.locked = not row.locked
+		"auto_depth":
+			if locked[key] or (key!="symbols" and not custom(key)): return key
+			row.auto_depth = not auto_depth(key)
 		"opacity": row.opacity = clampi(roundi(value),0,100)
 		"rename":
 			if value.strip_edges().is_empty(): return key

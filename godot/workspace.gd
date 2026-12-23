@@ -2,6 +2,7 @@ extends Control
 
 const Document = preload("res://document.gd")
 const Art = preload("res://illustration.gd")
+const Stamp = Art.Stamp
 const Mountains = preload("res://mountain_range.gd")
 const Selection = preload("res://selection.gd")
 const Layers = Document.Layers
@@ -21,7 +22,13 @@ var offset := Vector2.ZERO
 var tool := "Symbols"
 var sizes := {"Symbols":90,"Land":80,"Rivers":5,"Paths":3,"Labels":28,"Eraser":35,"Forest":150}
 var symbol := 0
+var anchor_mode := "auto"
 var selection := Selection.new()
+var erase_filter := 0
+var overlap := []
+var overlap_index := 0
+var overlap_point := Vector2.ZERO
+var cycle_on_release := false
 var selected: int:
 	get: return selection.ids[0] if selection.ids.size()==1 else -1
 var edit_bends := false
@@ -36,6 +43,10 @@ var trees := 0
 var rng := RandomNumberGenerator.new()
 var down := false
 var panning := false
+var reviewing := false
+const TerrainControls = preload("res://terrain_controls.gd")
+var review_tools: TerrainControls
+var review_indices := []
 var cursor := Vector2(-1000,-1000)
 var start: Vector2
 var last: Vector2
@@ -98,6 +109,7 @@ func choose(next: String, idx := -1):
 	tool = next
 	if idx>=0 and not art.stack.editable(Layers.owner(model.data.items[idx])):
 		idx = -1
+	clear_overlap()
 	selection.reset(idx)
 	if next!="Select" or idx>=0:
 		selection.filter = 0
@@ -187,7 +199,7 @@ func apply_range():
 		"variations":range_plan.variations.duplicate(true),
 		"settings":{"peak_size":peak_size,"extras":extras.duplicate()}
 	})
-	if not Document.valid(model.data) or JSON.stringify(model.data,"",false,true).to_utf8_buffer().size()>12000000:
+	if not Document.can_store(model.data):
 		model.data = prior
 		changed.emit(prior,"Map capacity reached. Shorten the ridge or turn off suggestions.")
 		return
@@ -195,11 +207,12 @@ func apply_range():
 	changed.emit(prior,"Added %d editable features   •   Ctrl Z undoes the range" % total)
 
 func draw_selection(c: Node2D, pen: float):
-	var batch := selection.ids.size()>1
+	var indices := review_indices if reviewing else selection.ids
+	var batch := indices.size()>1
 	var frame := Rect2()
 	var first := true
-	for idx in selection.ids:
-		var it: Dictionary = model.data.items[idx]
+	for idx in indices:
+		var it: Dictionary = art.model.data.items[idx]
 		var bounds: Rect2
 		if it.has("points"):
 			var path := Document.line(it)
@@ -207,7 +220,7 @@ func draw_selection(c: Node2D, pen: float):
 			if path.size()>=2:
 				c.draw_polyline(path,Color("432f24"),pen*2,true)
 				c.draw_polyline(path,Color("ffcf73"),pen,true)
-			if edit_bends:
+			if edit_bends and not reviewing:
 				var handles := handles_for(it)
 				if handles.size()>=2:
 					c.draw_polyline(handles,Color("382a2080"),pen*0.65)
@@ -218,15 +231,17 @@ func draw_selection(c: Node2D, pen: float):
 		else:
 			bounds = Art.stamp_bounds(it) if it.layer=="symbols" else art.labels[idx].bounds
 			if batch:
-				var anchor := bounds.get_center()
+				var anchor := Stamp.anchor(it) if it.layer=="symbols" else bounds.get_center()
 				c.draw_circle(anchor,pen*2.5,Color("29303b"),true,-1,true)
 				c.draw_circle(anchor,pen*1.65,Color("ffdc91"),true,-1,true)
 			else:
 				c.draw_rect(bounds.grow(pen*1.8),Color("23303c"),false,pen*1.8)
 				c.draw_rect(bounds.grow(pen*1.8),Color("ffda93"),false,pen*0.8)
+				if it.layer=="symbols" and not reviewing:
+					draw_anchor(c,Stamp.anchor(it),pen)
 		frame = bounds if first else frame.merge(bounds)
 		first = false
-	if batch:
+	if batch and not reviewing:
 		frame = frame.grow(5*pen)
 		var corners := [frame.position,Vector2(frame.end.x,frame.position.y),frame.end,Vector2(frame.position.x,frame.end.y)]
 		c.draw_rect(frame,Color("253446"),false,pen)
@@ -241,9 +256,18 @@ func draw_selection(c: Node2D, pen: float):
 		c.draw_polyline(polygon,Color("202734"),pen*2.6,true)
 		c.draw_polyline(polygon,ink,pen*1.2,true)
 
+func draw_anchor(canvas: Node2D, point: Vector2, pen: float):
+	canvas.draw_circle(point,pen*3.4,Color("202734"),true,-1,true)
+	canvas.draw_circle(point,pen*2.6,Color("ffda93"),false,pen,true)
+	canvas.draw_circle(point,pen*0.85,Color("fff2d7"),true,-1,true)
+
 func draw_guides():
 	var c := overlay
 	var pen := 1.7 / art.scale.x
+	if reviewing:
+		review_tools.draw(c,cursor,pen)
+		if review_tools.highlight: draw_selection(c,pen)
+		return
 	if tool=="Select":
 		draw_selection(c,pen)
 	if not pending.is_empty():
@@ -264,8 +288,9 @@ func draw_guides():
 		c.draw_circle(cursor,radius,Color("f8f4d6aa"),false,pen*2,true)
 		c.draw_circle(cursor,radius,Color("27373c"),false,pen,true)
 	elif tool=="Symbols" and not down:
-		var rect := Art.stamp_rect({"x":cursor.x,"y":cursor.y,"size":sizes[tool],"id":symbol})
+		var rect := Art.stamp_rect(Stamp.make(symbol,cursor,sizes[tool],anchor_mode))
 		c.draw_texture_rect(art.stamp_textures[symbol],rect,false,Color(1,1,1,0.62))
+		draw_anchor(c,cursor,pen)
 
 func _gui_input(e: InputEvent):
 	if not e is InputEventMouse:
@@ -275,6 +300,12 @@ func _gui_input(e: InputEvent):
 	if e is InputEventMouseButton:
 		if e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN] and e.pressed and not down:
 			magnify(1.16 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 1/1.16,e.position)
+		if reviewing:
+			if e.button_index==MOUSE_BUTTON_MIDDLE or (e.button_index==MOUSE_BUTTON_LEFT and (panning or review_tools.comparing or review_tools.mode=="Pan" or (e.pressed and Input.is_key_pressed(KEY_SPACE)))):
+				panning = e.pressed
+			else:
+				review_tools.pointer(e,cursor,art.scale.x)
+			return
 		if e.button_index==MOUSE_BUTTON_RIGHT and e.pressed and down and tool=="Select":
 			cancel_selection_drag()
 			return
@@ -305,6 +336,8 @@ func _gui_input(e: InputEvent):
 		if panning:
 			offset += e.relative
 			position_map()
+		elif reviewing:
+			review_tools.pointer(e,cursor,art.scale.x)
 		elif down and tool=="Select":
 			update_stroke(cursor.clamp(Vector2.ZERO,Document.PAGE.end))
 		elif down and Document.PAGE.has_point(cursor):
@@ -356,7 +389,35 @@ func insert_bend(p: Vector2):
 	item.points.insert(best+1,p.y)
 	changed.emit(prior,"Added bend")
 
-func selection_updated():
+func clear_overlap():
+	overlap = []
+	overlap_index = 0
+	cycle_on_release = false
+
+func pick_targets(p: Vector2) -> Array:
+	var targets := []
+	var groups := {}
+	for idx in art.hit_stack(p,5.0,selection.matches):
+		var item: Dictionary = model.data.items[idx]
+		if item.has("edit_group"):
+			if groups.has(item.edit_group): continue
+			groups[item.edit_group] = true
+		targets.append(idx)
+	return targets
+
+func cycle_overlap(step := 1):
+	if tool!="Select" or down or reviewing or overlap.size()<2: return
+	# A field edit can change a label's hit box while the inspector is open.
+	var hits := pick_targets(overlap_point)
+	if hits!=overlap:
+		selection_updated()
+		return
+	overlap_index = (overlap_index+step+overlap.size())%overlap.size()
+	selection.combine(model.data,[overlap[overlap_index]],Selection.Mode.REPLACE)
+	selection_updated(true)
+
+func selection_updated(keep_overlap := false):
+	if not keep_overlap: clear_overlap()
 	edit_bends = false
 	dragged_bend = -1
 	overlay.queue_redraw()
@@ -385,6 +446,7 @@ func put_new_items(first: int):
 			model.data.hidden.erase(Layers.owner(item))
 
 func begin(p: Vector2, additive := false, subtract := false, force_area := false):
+	if reviewing: return
 	if tool in ["Land","Symbols","Forest","Labels","Paths","Rivers","Range"]:
 		var kind := "symbols" if tool in ["Range","Forest"] else tool.to_lower()
 		var key := target(kind)
@@ -421,16 +483,28 @@ func begin(p: Vector2, additive := false, subtract := false, force_area := false
 		if idx < 0:
 			return
 	elif tool=="Select":
-		var idx := art.hit(p,5.0,selection.matches)
-		if idx<0 or additive or subtract or force_area:
-			selection.click_hit = idx
+		var hits := pick_targets(p)
+		if hits.is_empty() or additive or subtract or force_area:
+			clear_overlap()
+			selection.click_hit = -1 if hits.is_empty() else hits[0]
 			selection.mode = Selection.Mode.SUBTRACT if subtract else (Selection.Mode.ADD if additive else Selection.Mode.REPLACE)
 			selection.outline = PackedVector2Array([p])
 			down = true
 			return
-		if idx not in selection.ids:
-			selection.combine(model.data,[idx],Selection.Mode.REPLACE)
-			selection_updated()
+		# Wait until release to cycle. Dragging should move the object
+		# already chosen underneath the top one, even when they coincide.
+		cycle_on_release = hits.size()>1 and hits==overlap and p.distance_to(overlap_point)*art.scale.x<=4.0
+		if not cycle_on_release:
+			var had_overlap := not overlap.is_empty()
+			clear_overlap()
+			if hits.size()>1:
+				overlap = hits
+				overlap_point = p
+			if hits[0] not in selection.ids:
+				selection.combine(model.data,[hits[0]],Selection.Mode.REPLACE)
+				selection_updated(true)
+			elif had_overlap or not overlap.is_empty():
+				selection_updated(true)
 	down = true
 	start = p
 	last = p
@@ -444,9 +518,7 @@ func begin(p: Vector2, additive := false, subtract := false, force_area := false
 		else:
 			pending.merge({"layer":tool.to_lower(),"style":"river" if tool=="Rivers" else path_style})
 	elif tool=="Symbols":
-		model.stamp(symbol,p,sizes.Symbols)
-		put_new_items(model.data.items.size()-1)
-		refresh()
+		place_symbol(p,sizes.Symbols)
 	elif tool=="Forest":
 		model.prepare_forest(label_bounds())
 		brush_rng.seed = rng.randi()
@@ -456,6 +528,11 @@ func begin(p: Vector2, additive := false, subtract := false, force_area := false
 	elif tool=="Eraser":
 		erase_at(p)
 
+func place_symbol(p: Vector2, size_px: float):
+	model.data.items.append(Stamp.make(symbol,p,size_px,anchor_mode))
+	put_new_items(model.data.items.size()-1)
+	refresh()
+
 func plant(p: Vector2):
 	forest_dabs.append_array([p.x,p.y])
 	var added := model.plant(p,sizes.Forest/2.0,density,trees,brush_rng)
@@ -464,8 +541,11 @@ func plant(p: Vector2):
 		planted += added
 		refresh()
 
+func erase_matches(item: Dictionary) -> bool:
+	return Selection.matches_type(item,erase_filter)
+
 func erase_at(p: Vector2):
-	var idx := art.hit(p,sizes.Eraser/2.0)
+	var idx := art.hit(p,sizes.Eraser/2.0,erase_matches)
 	if idx >= 0:
 		model.data.items.remove_at(idx)
 		refresh()
@@ -481,10 +561,15 @@ func update_stroke(p: Vector2):
 			item.points[dragged_bend] = p.x
 			item.points[dragged_bend+1] = p.y
 		else:
+			if not overlap.is_empty() and (p-start).length()*art.scale.x<3.0: return
+			if not overlap.is_empty(): selection_updated()
 			selection.move(model.data.items,before.items,p-start)
 		refresh()
 	elif tool == "Eraser":
-		erase_at(p)
+		var steps := maxi(1,ceili(last.distance_to(p)/(sizes.Eraser*0.5)))
+		for i in steps:
+			erase_at(last.lerp(p,float(i+1)/steps))
+		last = p
 	elif tool=="Forest" or (tool=="Symbols" and brush):
 		var step: float = sizes.Forest*0.32 if tool=="Forest" else sizes.Symbols*0.46
 		while last.distance_to(p) >= step:
@@ -492,9 +577,7 @@ func update_stroke(p: Vector2):
 			if tool=="Forest":
 				plant(last)
 			else:
-				model.stamp(symbol,last,rng.randf_range(0.72,1.18)*sizes.Symbols)
-				put_new_items(model.data.items.size()-1)
-				refresh()
+				place_symbol(last,rng.randf_range(0.72,1.18)*sizes.Symbols)
 	elif not pending.is_empty() and last.distance_to(p) >= 2.5:
 		pending.points.append_array([p.x,p.y])
 		last = p
@@ -505,6 +588,11 @@ func finish():
 		return
 	down = false
 	dragged_bend = -1
+	if tool=="Select" and cycle_on_release:
+		cycle_on_release = false
+		before = {}
+		cycle_overlap()
+		return
 	if tool=="Select" and not selection.outline.is_empty():
 		selection.resolve(model.data,3.0/art.scale.x)
 		selection_updated()
@@ -541,7 +629,7 @@ func finish():
 				"kind":"forest","seed":brush_rng.seed,"stroke":forest_dabs.duplicate(),
 				"settings":{"diameter":sizes.Forest,"density":density,"trees":trees}
 			})
-			if not Document.valid(model.data) or JSON.stringify(model.data,"",false,true).to_utf8_buffer().size()>12000000:
+			if not Document.can_store(model.data):
 				model.data = before
 				refresh()
 				changed.emit(before,"Map capacity reached. Try a shorter forest stroke.")

@@ -6,12 +6,7 @@ const FELL = preload("res://art/map.woff2")
 const ITALIC = preload("res://art/italic.woff2")
 const TITLE = preload("res://art/title.woff2")
 const NAMES = ["Castle","Village","Tower","Ruins","Mountain range","Peak","Hills","Cave","Pine grove","Pine","Woodland","Old oak","Ship","Lighthouse","Bridge","Windmill"]
-const CELLS = [
-	Rect2(0,0,310,326),Rect2(313,88,312,249),Rect2(690,0,212,333),Rect2(947,72,307,263),
-	Rect2(0,349,311,239),Rect2(313,344,312,257),Rect2(626,400,318,172),Rect2(945,380,309,217),
-	Rect2(0,630,312,278),Rect2(360,621,219,299),Rect2(622,634,315,274),Rect2(939,627,315,289),
-	Rect2(4,942,307,312),Rect2(318,923,301,331),Rect2(624,1050,322,182),Rect2(955,925,299,329)
-]
+const Stamp = preload("res://stamp.gd")
 const Layers = Document.Layers
 var stack: Layers
 var planes := {}
@@ -31,7 +26,7 @@ static var grain: ImageTexture
 func init(document: Document):
 	model = document
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	for cell in CELLS:
+	for cell in Stamp.CELLS:
 		var atlas := AtlasTexture.new()
 		atlas.atlas = SHEET
 		atlas.region = cell
@@ -65,8 +60,7 @@ func init(document: Document):
 	refresh()
 
 static func stamp_rect(it: Dictionary) -> Rect2:
-	var dims: Vector2 = CELLS[int(it.id)].size
-	dims *= float(it.size) / maxf(dims.x,dims.y)
+	var dims := Stamp.dimensions(it)
 	return Rect2(Document.point(it)-dims/2,dims)
 
 static func stamp_bounds(it: Dictionary) -> Rect2:
@@ -101,6 +95,8 @@ func refresh():
 		var rect := Rect2(-dims/2,dims)
 		labels[idx] = {"center":pos,"rot":angle,"font":font,"px":px,"text":text,"water":water,
 			"rect":rect,"bounds":Transform2D(angle,pos)*rect,"base":rect.position + Vector2(0,font.get_ascent(px))}
+	for key in images:
+		if stack.auto_depth(key): Stamp.sort_depth(images[key],model.data.items)
 	redraw_layers()
 	compass_plane.visible = model.data.compass
 	compass_plane.queue_redraw()
@@ -152,6 +148,13 @@ func refresh_stack():
 	move_child(compass_plane,-1)
 
 func hit(p: Vector2, padding := 5.0, accept := Callable()) -> int:
+	var hits := hit_stack(p,padding,accept,true)
+	return -1 if hits.is_empty() else hits[0]
+
+# Follow paint order from front to back. A named stamp can be hit on both
+# its lettering and its artwork, but represents a single selection target.
+func hit_stack(p: Vector2, padding := 5.0, accept := Callable(), first_only := false) -> Array:
+	var hits := {}
 	var items: Array = model.data.items
 	for key in stack.leaves:
 		if not stack.editable(key):
@@ -163,7 +166,8 @@ func hit(p: Vector2, padding := 5.0, accept := Callable()) -> int:
 				continue
 			var l: Dictionary = labels[idx]
 			if l.rect.grow(padding).has_point((p-l.center).rotated(-l.rot)):
-				return idx
+				hits[idx] = true
+				if first_only: return [idx]
 		var marks: Array = images[key]
 		for j in range(marks.size()-1,-1,-1):
 			var idx: int = marks[j]
@@ -173,18 +177,25 @@ func hit(p: Vector2, padding := 5.0, accept := Callable()) -> int:
 			if it.layer == "symbols":
 				var local := (p-Document.point(it)).rotated(-deg_to_rad(it.get("stamp_angle",0)))
 				if stamp_rect(it).grow(padding).has_point(local+Document.point(it)):
-					return idx
+					hits[idx] = true
 			elif Document.near_line(p,Document.line(it),padding+float(it.size)/2):
-				return idx
-	return -1
+				hits[idx] = true
+			if first_only and not hits.is_empty(): return [idx]
+	return hits.keys()
 
 func draw_plane(canvas: Node2D, key: String):
-	for idx in images[key]:
-		draw_mark(canvas,model.data.items[idx])
-	if not preview_hidden:
-		for it in preview:
-			if Layers.owner(it)==key:
-				draw_mark(canvas,it)
+	var indices: Array = images[key]
+	var items: Array = model.data.items
+	if not preview_hidden and not preview.is_empty():
+		# Use the same indices and tie breaker as the eventual Apply.
+		indices = indices.duplicate()
+		for i in preview.size():
+			if Layers.owner(preview[i])==key: indices.append(items.size()+i)
+		if indices.size()!=images[key].size():
+			items = items+preview
+			if stack.auto_depth(key): Stamp.sort_depth(indices,items)
+	for idx in indices:
+		draw_mark(canvas,items[idx])
 	for idx in lettering[key]:
 		var l: Dictionary = labels[idx]
 		canvas.draw_set_transform(l.center,l.rot)

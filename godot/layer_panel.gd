@@ -17,6 +17,7 @@ var opacity: HSlider
 var lock_icons := []
 var destination_label: Button
 var selected_row: Control
+var symbol_depth: Button
 
 func mount(editor, host: VBoxContainer, tools: VBoxContainer):
 	ui = editor
@@ -69,6 +70,8 @@ func refresh(reveal := false):
 	var stack: Layers = work.art.stack
 	if not stack.rows.has(active): active = "symbols"
 	if not stack.custom(work.destination): work.destination = ""
+	if work.tool=="Symbols" and is_instance_valid(symbol_depth):
+		update_depth_button(symbol_depth,work.target("symbols"))
 	destination_label.visible = work.destination!="" or stack.solo!=""
 	if destination_label.visible:
 		destination_label.text = ("Solo   "+stack.rows[stack.solo].title) if stack.solo!="" else ("Draw on   "+stack.rows[work.destination].title)
@@ -161,6 +164,14 @@ func options(caption: String, choices: Array, current: String, callback: Callabl
 	pick.item_selected.connect(func(i): callback.call(choices[i][0]))
 	ui.add(line,pick)
 
+func update_depth_button(b: Button, key: String):
+	var stack: Layers = work.art.stack
+	var enabled := stack.auto_depth(key)
+	b.text = "Auto depth sorting   ·   "+("On" if enabled else "Off")
+	b.disabled = stack.locked[key]
+	b.tooltip_text = "Unlock this layer to change depth sorting" if b.disabled else "Draw lower symbol anchors in front on "+stack.rows[key].title
+	ui.set_active(b,enabled)
+
 func properties(stack: Layers):
 	var row: Dictionary = stack.rows[active]
 	var peers := stack.siblings(active)
@@ -191,6 +202,9 @@ func properties(stack: Layers):
 		if stack.rows[key].folder and not stack.within(key,active):
 			folders.append([key,stack.rows[key].title])
 		if stack.custom(key): targets.append([key,stack.rows[key].title])
+	if active=="symbols" or stack.custom(active):
+		var button = ui.button(manager,"","layers",change.bind(active,"auto_depth"))
+		update_depth_button(button,active)
 	options("Folder",folders,row.parent,func(parent): change(active,"parent",parent))
 	options("Draw on",targets,work.destination,set_destination)
 	var actions = ui.stack(manager,false,4)
@@ -232,7 +246,7 @@ func move_selection():
 	ui.hint.text = "   %d objects moved" % work.selection.ids.size()
 
 func finish_change(prior: Dictionary):
-	if not ui.Document.valid(model.data) or JSON.stringify(model.data,"",false,true).to_utf8_buffer().size()>12000000:
+	if not ui.Document.can_store(model.data):
 		model.data = prior
 		ui.sync()
 		ui.hint.text = "   Layer change exceeds the project limits."

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Document = preload("res://document.gd")
+const Stamp = preload("res://stamp.gd")
 const TYPES := ["All objects","Symbols","Trees","Mountains & hills","Labels","Paths","Rivers"]
 enum Mode { REPLACE, ADD, SUBTRACT }
 var ids: Array = []
@@ -13,7 +14,10 @@ var mode := Mode.REPLACE
 var click_hit := -1
 
 func matches(it: Dictionary) -> bool:
-	match filter:
+	return matches_type(it,filter)
+
+static func matches_type(it: Dictionary, kind: int) -> bool:
+	match kind:
 		1: return it.layer=="symbols"
 		2: return it.layer=="symbols" and it.id in [8,9,10,11]
 		3: return it.layer=="symbols" and it.id in [4,5,6]
@@ -50,11 +54,12 @@ func combine(doc: Dictionary, hits: Array, operation: Mode):
 	ids = result.keys()
 	ids.sort()
 
-func all_visible(doc: Dictionary):
+func all_visible(doc: Dictionary, within_ids = null):
 	var layers := Document.Layers.new(doc)
 	ids.clear()
 	for i in doc.items.size():
 		var it: Dictionary = doc.items[i]
+		if within_ids!=null and not within_ids.has(it.object_id): continue
 		if layers.editable(Document.Layers.owner(it)) and matches(it):
 			ids.append(i)
 
@@ -110,7 +115,7 @@ func resolve(doc: Dictionary, threshold: float):
 				if crosses(Document.line(it),poly,area):
 					hits.append(i)
 			else:
-				var p := Document.point(it)
+				var p := Stamp.anchor(it)
 				if area.grow(0.01).has_point(p) and Geometry2D.is_point_in_polygon(p,poly):
 					hits.append(i)
 	combine(doc,hits,mode)
@@ -118,7 +123,7 @@ func resolve(doc: Dictionary, threshold: float):
 
 static func extents(it: Dictionary) -> Rect2:
 	if not it.has("points"):
-		return Rect2(Document.point(it),Vector2.ZERO)
+		return Rect2(Stamp.anchor(it),Vector2.ZERO)
 	var rect := Rect2(Vector2(it.points[0],it.points[1]),Vector2.ZERO)
 	for i in range(2,it.points.size(),2):
 		rect = rect.expand(Vector2(it.points[i],it.points[i+1]))
@@ -184,6 +189,7 @@ func insert(doc: Dictionary, source: Array, offset: int):
 	move(doc.items,doc.items,shift)
 
 func reorder(doc: Dictionary, front: bool):
+	var stack := Document.Layers.new(doc)
 	var moving := []
 	var fixed := []
 	var chosen := {}
@@ -191,7 +197,10 @@ func reorder(doc: Dictionary, front: bool):
 		chosen[idx] = true
 	for i in doc.items.size():
 		if chosen.has(i):
-			moving.append(doc.items[i])
+			var item: Dictionary = doc.items[i]
+			if item.layer=="symbols" and stack.auto_depth(Document.Layers.owner(item)):
+				item.stamp_depth = "front" if front else "back"
+			moving.append(item)
 		else:
 			fixed.append(doc.items[i])
 	doc.items = fixed+moving if front else moving+fixed
@@ -214,23 +223,22 @@ func transform_set(items: Array, scale: float, degrees: float, mirror: bool):
 	for idx in ids:
 		var item: Dictionary = items[idx]
 		if item.has("points"):
+			if scale!=1.0: item.size = clampf(item.size*scale,1,340)
 			for i in range(0,item.points.size(),2):
 				var p := Vector2(item.points[i],item.points[i+1])
 				var moved := center + basis*(p-center)
 				item.points[i] = moved.x
 				item.points[i+1] = moved.y
 		else:
-			var pos := center + basis*(Document.point(item)-center)
-			item.x = pos.x
-			item.y = pos.y
+			var pos := center + basis*(Stamp.anchor(item)-center)
 			if degrees!=0 or mirror:
 				var key := "angle" if item.layer=="labels" else "stamp_angle"
 				var angle := float(item.get(key,0))
 				item[key] = wrapf(degrees+(-angle if mirror else angle),-180,180)
 				if mirror and item.layer=="symbols":
 					item.stamp_flip = not item.get("stamp_flip",false)
-		if scale!=1.0:
-			item.size = clampf(item.size*scale,1,340)
+			if scale!=1.0: item.size = clampf(item.size*scale,1,340)
+			Stamp.place(item,pos)
 
 # Edit a candidate snapshot. The caller commits only after project validation.
 func edit(doc: Dictionary, action: String, delta := Vector2.ZERO):
@@ -250,6 +258,14 @@ func edit(doc: Dictionary, action: String, delta := Vector2.ZERO):
 		"paste": insert(doc,clipboard,24*(paste_count+1))
 		"move": move(items,items,delta)
 		"front","back": reorder(doc,action=="front")
+		"auto_depth":
+			for idx in ids: items[idx].erase("stamp_depth")
+		"center","base":
+			for idx in ids:
+				var item: Dictionary = items[idx]
+				if item.layer!="symbols": continue
+				if action=="base": item.stamp_anchor = "base"
+				else: item.erase("stamp_anchor")
 		"row","column": align(items,1 if action=="row" else 0)
 		"larger","smaller": transform_set(items,1.1 if action=="larger" else 1.0/1.1,0,false)
 		"left","right": transform_set(items,1,-15 if action=="left" else 15,false)

@@ -29,6 +29,7 @@ var rail := {}
 var sidebar: VBoxContainer
 var inspector: VBoxContainer
 var heading: Label
+var regen := preload("res://regeneration_panel.gd").new()
 var layer_panel := preload("res://layer_panel.gd").new()
 var hint: Label
 var dialog: FileDialog
@@ -36,6 +37,7 @@ var draft_path := SAVE
 var category := 0
 var filter := ""
 var symbol_grid: GridContainer
+var placement_row: HBoxContainer
 var active_field: Control
 var edit_start := {}
 var export_factor := 2
@@ -156,7 +158,7 @@ func _ready():
 	work.initialize(model)
 	work.selection_changed.connect(rebuild_selection)
 	work.inspected.connect(func(idx): choose("Select",idx))
-	work.changed.connect(commit)
+	work.changed.connect(commit_drawing)
 	work.range_updated.connect(refresh_range)
 	work.label_requested.connect(new_label)
 	var bottom := stack(center,false,5)
@@ -171,7 +173,14 @@ func _ready():
 	choose("Symbols")
 	sync()
 	status.text = "Draft unreadable · original kept" if bad_draft else "Local draft"
-	get_window().focus_exited.connect(func(): release_compare(); work.finish(); end_field(); flush_draft())
+	get_window().focus_exited.connect(func():
+		release_compare()
+		if work.reviewing:
+			work.panning = false
+			work.review_tools.finish()
+		work.finish()
+		end_field()
+		flush_draft())
 
 func header(parent: Node):
 	var bar := stack(parent,false,8)
@@ -240,6 +249,7 @@ func build_sidebar(parent: Node):
 	button(row,"","panel-right-close",toggle_sidebar,"Hide inspector (Tab)")
 	inspector = stack(section,true,12,true)
 	layer_panel.mount(self,sidebar,compact)
+	regen.mount(self,sidebar,compact)
 
 func toggle_sidebar():
 	sidebar.visible = not sidebar.visible
@@ -248,6 +258,7 @@ func toggle_sidebar():
 func choose(next: String, idx := -1):
 	if work.down:
 		return
+	regen.close()
 	end_field()
 	layer_panel.close()
 	work.choose(next,idx)
@@ -446,12 +457,19 @@ func drawing_panel(tool: String):
 			high = 100
 			description = "Click to name a place. Select the label to rotate it or write atlas notes."
 		"Eraser":
+			label(settings,"Erase only",13,MUTED)
+			dropdown(settings,work.selection.TYPES,work.erase_filter,set_erase_filter)
+			set_erase_filter(work.erase_filter)
 			low = 8
 			high = 180
 			caption = "Brush diameter"
-			description = "Drag over objects to remove them. To erase land, use Land and choose Lower land."
+			description = "Erase the frontmost matching object under the brush. Locked and hidden objects are skipped. Use Lower land to carve the coast."
 	slider(settings,caption,work.sizes[tool],low,high,func(n): work.sizes[tool]=n)
 	paragraph(description,settings)
+
+func set_erase_filter(index: int):
+	work.erase_filter = index
+	hint.text = "   Erasing %s   •   Ctrl Z restores the whole stroke" % work.selection.TYPES[index].to_lower()
 
 func search_input(placeholder: String, text: String, callback: Callable):
 	var field := LineEdit.new()
@@ -469,12 +487,23 @@ func symbol_panel():
 	for key in ["h_separation","v_separation"]:
 		symbol_grid.add_theme_constant_override(key,8)
 	add(scroll(inspector),symbol_grid,true)
-	update_grid()
 	add(inspector,HSeparator.new())
+	placement_row = stack(inspector,false,6)
+	update_grid()
 	slider(inspector,"Symbol size",work.sizes.Symbols,12,220,func(n): work.sizes.Symbols = n)
 	check(inspector,"Repeat while dragging",work.brush,func(on): work.brush = on)
+	layer_panel.symbol_depth = button(inspector,"","layers",func(): layer_panel.change(work.target("symbols"),"auto_depth"))
+	layer_panel.update_depth_button(layer_panel.symbol_depth,work.target("symbols"))
 
 func update_grid():
+	clear(placement_row)
+	label(placement_row,"Anchor",14,LIGHT,true)
+	var auto := "Base" if work.symbol in Art.Stamp.BUILDINGS else "Center"
+	var modes := ["auto","center","base"]
+	dropdown(placement_row,["Auto · "+auto,"Center","Base"],modes.find(work.anchor_mode),func(i):
+		work.anchor_mode = modes[i]
+		work.overlay.queue_redraw())
+	hint.text = "   Anchor   •   Auto places buildings by their base and other symbols by their center"
 	clear(symbol_grid)
 	var categories := [[0,1,2,4,8,10,3,5,7,12,13,15,6,9,11,14],[0,1,2,3,13,14,15],[4,5,6,7],[8,9,10,11],[12,13]]
 	for idx in categories[category]:
@@ -562,13 +591,27 @@ func select_all_visible():
 	work.selection.all_visible(model.data)
 	work.selection_updated()
 
+func select_last_stroke():
+	if work.down or work.reviewing: return
+	end_field()
+	if model.last_stroke.is_empty():
+		hint.text = "   Draw objects on this map to use Last stroke."
+		return
+	work.selection.all_visible(model.data,model.last_stroke)
+	work.selection_updated()
+	var count := work.selection.ids.size()
+	if count==0:
+		hint.text = "   No editable matches from the last stroke. Check the type filter and layers."
+	else:
+		hint.text = "   Last stroke   •   %d of %d selected" % [count,model.last_stroke.size()]
+
 func select_filter(index: int):
 	work.selection.filter = index
 	work.selection.ids = work.selection.ids.filter(func(i): return work.selection.matches(model.data.items[i]))
 	work.selection_updated()
 
 func selection_action(action: String, delta := Vector2.ZERO):
-	if work.tool!="Select" or work.down:
+	if work.tool!="Select" or work.down or work.reviewing:
 		return
 	end_field()
 	var sel := work.selection
@@ -601,7 +644,7 @@ func selection_action(action: String, delta := Vector2.ZERO):
 				hint.text = "   Choose a visible, unlocked layer for pasting."
 				return
 	Generation.reconcile(candidate,prior)
-	if not Document.valid(candidate) or JSON.stringify(candidate,"",false,true).to_utf8_buffer().size()>12000000:
+	if not Document.can_store(candidate):
 		sel.ids = old_ids
 		hint.text = "   Edit exceeds project limits. Try a smaller selection."
 		return
@@ -612,7 +655,7 @@ func selection_action(action: String, delta := Vector2.ZERO):
 	commit(prior)
 	# Leave the scroller in place during repeated transforms. Single-object
 	# controls capture an item reference and must rebind after a snapshot swap.
-	if sel.ids.size()<2 or action in ["group","ungroup","paste","duplicate","front","back"]:
+	if not work.overlap.is_empty() or sel.ids.size()<2 or action in ["group","ungroup","paste","duplicate","front","back","center","base","auto_depth"]:
 		work.selection_updated()
 	if action=="delete":
 		hint.text = "   Removed %d   •   Ctrl Z to undo" % count
@@ -629,6 +672,24 @@ func edit_row(parent: Control, entries: Array):
 		if entry[1]=="ungroup":
 			b.disabled = not work.selection.ids.any(func(i): return model.data.items[i].has("edit_group"))
 
+func symbol_edits(panel: Control):
+	var current := ""
+	var override := false
+	for idx in work.selection.ids:
+		var item: Dictionary = model.data.items[idx]
+		if item.layer!="symbols": continue
+		var mode: String = item.get("stamp_anchor","center")
+		current = mode if current in ["",mode] else "mixed"
+		if item.has("stamp_depth"): override = true
+	if current=="": return
+	var row := stack(panel,false,5)
+	label(row,"Anchor",13,MUTED,true)
+	for mode in ["center","base"]:
+		var b := button(row,mode.capitalize(),"",selection_action.bind(mode),"Change the pivot without moving the artwork")
+		set_active(b,current==mode)
+	if override:
+		button(panel,"Clear depth override","rotate-ccw",selection_action.bind("auto_depth"),"Use the layer's depth order again")
+
 func batch_panel(panel: Control):
 	var counts := {}
 	for idx in work.selection.ids:
@@ -638,12 +699,13 @@ func batch_panel(panel: Control):
 	for layer in counts:
 		parts.append("%s %d" % [layer.capitalize(),counts[layer]])
 	paragraph("   ·   ".join(parts),panel)
+	if counts.has("symbols"): symbol_edits(panel)
 	edit_row(panel,[["Duplicate","duplicate","Ctrl D"],["Copy","copy","Ctrl C"],["Paste","paste","Ctrl V"]])
 	edit_row(panel,[["Group","group","Ctrl G"],["Ungroup","ungroup","Ctrl Shift G"]])
 	add(panel,HSeparator.new())
 	edit_row(panel,[["Smaller","smaller","Scale down by a factor of 1.1"],["Larger","larger","Scale up by a factor of 1.1"],["Mirror","mirror","Flip horizontally, keeping text readable"]])
 	edit_row(panel,[["Rotate −15°","left","Turn counterclockwise"],["Rotate +15°","right","Turn clockwise"]])
-	edit_row(panel,[["Align row","row","Align center heights"],["Align column","column","Align center positions horizontally"]])
+	edit_row(panel,[["Align row","row","Align anchor heights"],["Align column","column","Align anchor positions horizontally"]])
 	edit_row(panel,[["To front","front","Bring to front within each layer"],["To back","back","Send to back within each layer"]])
 	var actions := stack(inspector,false,4)
 	button(actions,"Clear","x",choose.bind("Select"),"Clear selection (Esc)")
@@ -694,7 +756,25 @@ func terrain_summary():
 	if terrain_key=="" or not is_instance_valid(terrain_status): return
 	var group: Dictionary = model.data.get("generation_groups",{}).get(terrain_key,{})
 	if group.is_empty(): return
-	terrain_status.text = "%d of %d selected   ·   %d edited" % [work.selection.ids.size(),group.members.size(),group.edited.size()]
+	terrain_status.text = "%d of %d   ·   %d edited   ·   %d pinned" % [work.selection.ids.size(),group.members.size(),group.edited.size(),group.get("pins",{}).size()]
+
+func pin_terrain(key: String, part: String, enabled: bool):
+	if work.down or work.reviewing: return
+	end_field()
+	var prior := model.data.duplicate(true)
+	var group: Dictionary = model.data.generation_groups[key]
+	for idx in work.selection.ids:
+		var item: Dictionary = model.data.items[idx]
+		if group.members.has(item.object_id) and work.art.stack.editable(Layers.owner(item)):
+			Generation.set_pin(group,item.object_id,part,enabled)
+	if not Document.can_store(model.data):
+		model.data = prior
+		rebuild_selection()
+		hint.text = "   Cannot change pins. Project size limit reached."
+		return
+	commit(prior)
+	rebuild_selection()
+	hint.text = "   Pinned for regeneration   •   You can still edit by hand" if enabled else "   Pin removed   •   Hand edits stay protected"
 
 func terrain_panel(panel: Control):
 	terrain_key = ""
@@ -729,6 +809,28 @@ func terrain_panel(panel: Control):
 	terrain_summary()
 	var detail := "Peak size %d px" % group.settings.peak_size if group.kind=="range" else "Brush %d px" % group.settings.diameter
 	label(panel,"%s   ·   Seed %d" % [detail,group.seed],12,MUTED)
+	var controls := stack(panel,false,5)
+	var regenerate := button(controls,"Regenerate…","shuffle",regen.open.bind(key),"Preview a variation of this group or selection")
+	regenerate.size_flags_horizontal = SIZE_EXPAND_FILL
+	regenerate.add_theme_stylebox_override("normal",box(SURFACE))
+	var pinned := true
+	for idx in ids:
+		if not Generation.pinned(group,model.data.items[idx].object_id):
+			pinned = false
+			break
+	var pin := button(controls,"Unpin" if pinned else "Pin","map-pin",pin_terrain.bind(key,"feature",not pinned),"Protect selected features during regeneration")
+	set_active(pin,pinned)
+	if ids.size()==1:
+		var uid: String = model.data.items[ids[0]].object_id
+		if group.edited.has(uid):
+			label(panel,"Hand edit preserved",13,GOLD)
+		if group.members[uid]=="Rivers":
+			var ends := stack(panel,false,4)
+			for part in ["source","outlet"]:
+				var fixed := Generation.pinned(group,uid,part)
+				var toggle := button(ends,("Unpin " if fixed else "Pin ")+part,"",pin_terrain.bind(key,part,not fixed),"Keep this river endpoint in place")
+				toggle.size_flags_horizontal = SIZE_EXPAND_FILL
+				set_active(toggle,fixed)
 	var actions := stack(panel,false,5)
 	var all := button(actions,"Select group","layers",select_terrain.bind(key),"Select all visible, unlocked members")
 	all.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -759,7 +861,6 @@ func selection_panel():
 			rebuild_selection())
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
 		set_active(b,sel.lasso==(shape=="Lasso"))
-	var row := stack(inspector,false,5)
 	var types := OptionButton.new()
 	for entry in sel.TYPES:
 		types.add_item(entry)
@@ -767,8 +868,19 @@ func selection_panel():
 	types.size_flags_horizontal = SIZE_EXPAND_FILL
 	types.item_selected.connect(select_filter)
 	types.tooltip_text = "Limit selection to this type"
-	add(row,types)
-	button(row,"All","",select_all_visible,"Select all visible matches (Ctrl A)")
+	add(inspector,types)
+	var row := stack(inspector,false,4)
+	var all := button(row,"All","",select_all_visible,"Select all editable matches (Ctrl A)")
+	var recent := button(row,"Last stroke","",select_last_stroke,"Select matching objects from the last drawing action (Ctrl Shift A)")
+	recent.disabled = model.last_stroke.is_empty()
+	if recent.disabled: recent.tooltip_text = "Draw objects in this session to select the last stroke"
+	for b in [all,recent]:
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.add_theme_stylebox_override("normal",box(SURFACE))
+	if work.overlap.size()>1:
+		var next := button(row,"Next  %d/%d" % [work.overlap_index+1,work.overlap.size()],"",work.cycle_overlap,"Cycle overlapping objects (N). Shift N goes back.")
+		next.size_flags_horizontal = SIZE_EXPAND_FILL
+		set_active(next,true)
 	add(inspector,HSeparator.new())
 	var panel := stack(scroll(inspector),true,5 if sel.ids.size()>1 else 8,true)
 	terrain_panel(panel)
@@ -778,7 +890,8 @@ func selection_panel():
 	var idx := work.selected
 	if idx < 0:
 		paragraph("Drag from empty space to select. Hold Ctrl to start over artwork. Shift adds and Alt removes.",panel)
-		paragraph("Enclose the center of a symbol or label, or cross a road or river. Hidden layers are skipped.",panel)
+		paragraph("Click again to select underneath. Press N to cycle forward or Shift N to go back.",panel)
+		paragraph("Enclose a symbol’s anchor or a label’s center, or cross a road or river. Hidden layers are skipped.",panel)
 		if not sel.clipboard.is_empty():
 			button(panel,"Paste objects","copy",selection_action.bind("paste"),"Ctrl V")
 		check(panel,"Show compass",model.data.compass,func(on):
@@ -788,6 +901,7 @@ func selection_panel():
 		return
 	var item: Dictionary = model.data.items[idx]
 	label(panel,Art.NAMES[int(item.id)] if item.layer=="symbols" else item.layer.capitalize(),14,GOLD)
+	if item.layer=="symbols": symbol_edits(panel)
 	if item.layer in ["symbols","labels"]:
 		label(panel,"Place name",13)
 		var name_input := LineEdit.new()
@@ -828,6 +942,8 @@ func selection_panel():
 	adjust(panel,item,"size","Width" if path else "Size",1 if path else 8,20 if path else (100 if item.layer=="labels" else 300))
 	if item.layer=="labels":
 		adjust(panel,item,"angle","Rotation",-180,180)
+	if item.layer=="symbols":
+		edit_row(panel,[["To front","front","Draw in front of other symbols"],["To back","back","Draw behind other symbols"]])
 	edit_row(panel,[["Duplicate","duplicate","Ctrl D"],["Copy","copy","Ctrl C"],["Paste","paste","Ctrl V"]])
 	if item.has("edit_group"):
 		button(panel,"Ungroup","",selection_action.bind("ungroup"))
@@ -838,7 +954,12 @@ func adjust(panel: Node, item: Dictionary, key: String, caption: String, low: in
 	var range_control := slider(panel,caption,item[key],low,high,func(v):
 		if not start.has("doc"):
 			start.doc = model.data.duplicate(true)
-		item[key] = v
+		if key=="size" and item.get("stamp_anchor")=="base":
+			var pivot := Art.Stamp.anchor(start.doc.items[work.selected])
+			item.size = v
+			Art.Stamp.place(item,pivot)
+		else:
+			item[key] = v
 		work.refresh()
 		if not start.has("drag"):
 			commit(start.doc)
@@ -864,6 +985,14 @@ func sync():
 	terrain_summary()
 	layer_panel.refresh()
 
+func commit_drawing(prior: Dictionary, message := ""):
+	# Drawing tools append their marks in one action. Other changes (including
+	# erasing, moving, pasting and regenerating) keep the last drawing intact.
+	var first: int = prior.items.size()
+	commit(prior,message)
+	if model.data.items.size()>first:
+		model.remember_stroke(first)
+
 func commit(prior: Dictionary, message := "", replacing := false):
 	if model.commit(prior,replacing):
 		autosave.start()
@@ -886,6 +1015,9 @@ func flush_draft():
 		save_draft()
 
 func history(reverse: bool):
+	if work.reviewing:
+		regen.close()
+		return
 	end_field()
 	if work.tool=="Range" and not work.range_stroke.is_empty():
 		work.discard_range()
@@ -899,6 +1031,7 @@ func history(reverse: bool):
 	autosave.start()
 
 func replace(doc: Dictionary):
+	regen.close()
 	end_field()
 	var prior := model.data
 	model.replace(doc)
@@ -906,6 +1039,7 @@ func replace(doc: Dictionary):
 	layer_panel.collapsed.clear()
 	choose("Symbols" if doc.items.size() else "Land")
 	commit(prior,"",true)
+	model.last_stroke = {}
 	work.fit()
 
 func ask(caption: String, value: String, action: Callable):
@@ -935,10 +1069,11 @@ func new_label(p: Vector2):
 		if not work.art.stack.can_paint(work.target("labels")): return
 		model.data.items.append({"layer":"labels","size":work.sizes.Labels,"name":text,"x":p.x,"y":p.y,"style":work.label_style,"angle":0,"note":""})
 		work.put_new_items(model.data.items.size()-1)
-		commit(prev)
+		commit_drawing(prev)
 		choose("Select",model.data.items.size()-1))
 
 func project_menu(id: int):
+	if id!=2: regen.close()
 	end_field()
 	match id:
 		0:
@@ -1014,13 +1149,14 @@ func help():
 	popup.title = "Using Quillmere"
 	popup.dialog_text = "Click the map title to start, rename or open a project.\nSave a .quill file to keep a copy. Autosave keeps one local draft.\n\nV   Select and edit         H   Pan         L   Land\nR   Rivers                        P   Paths      B   Forest brush\nS   Symbols                    T   Labels     E   Eraser\nA   Search the atlas       F   Fit map   Tab   Inspector\n\nHold Space and drag to pan. Scroll to zoom.\nCtrl Z to undo a whole stroke. Ctrl Shift Z to redo.\nCtrl S to save. Ctrl O to open."
 	popup.dialog_text += "\n\nM   Mountain range     Hold C   Compare     Enter   Apply     Esc   Discard"
-	popup.dialog_text += "\n\nSelection     Shift adds     Alt subtracts     Ctrl drag starts over artwork\nCtrl A   All visible     Ctrl D   Duplicate     Ctrl C / V   Copy / paste\nCtrl G   Group     Ctrl Shift G   Ungroup     Arrows   Nudge     Esc   Cancel"
+	popup.dialog_text += "\n\nSelection     Shift adds     Alt subtracts     Ctrl drag starts over artwork\nCtrl Shift A   Last stroke     N / Shift N   Cycle overlaps\nCtrl A   All visible     Ctrl D   Duplicate     Ctrl C / V   Copy / paste\nCtrl G   Group     Ctrl Shift G   Ungroup     Arrows   Nudge     Esc   Cancel"
 	add_child(popup)
 	popup.visibility_changed.connect(func():
 		if not popup.visible: popup.queue_free())
 	popup.popup_centered()
 
 func release_compare():
+	regen.release_compare()
 	if comparing_by_key:
 		comparing_by_key = false
 		work.show_original(false)
@@ -1036,10 +1172,18 @@ func _input(e: InputEvent):
 		return
 	if e.ctrl_pressed and e.keycode in [KEY_S,KEY_O]:
 		files("save" if e.keycode == KEY_S else "open")
+	elif work.reviewing:
+		regen.key_pressed(e)
 	elif get_viewport().gui_get_focus_owner() is LineEdit or get_viewport().gui_get_focus_owner() is TextEdit:
 		if e.keycode == KEY_ESCAPE:
 			get_viewport().gui_release_focus()
 		return
+	elif e.ctrl_pressed and e.shift_pressed and e.keycode==KEY_A:
+		if not work.range_stroke.is_empty():
+			hint.text = "   Apply or discard the range before selecting the last stroke."
+		else:
+			if work.tool!="Select" and not model.last_stroke.is_empty(): choose("Select")
+			select_last_stroke()
 	elif e.ctrl_pressed:
 		if e.keycode in [KEY_Z,KEY_Y]:
 			history(e.keycode==KEY_Z and not e.shift_pressed)
@@ -1053,6 +1197,8 @@ func _input(e: InputEvent):
 				_: return
 		else:
 			return
+	elif work.tool=="Select" and e.keycode==KEY_N:
+		work.cycle_overlap(-1 if e.shift_pressed else 1)
 	elif work.tool=="Select" and e.keycode in [KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
 		var direction: Vector2 = {KEY_LEFT:Vector2.LEFT,KEY_RIGHT:Vector2.RIGHT,KEY_UP:Vector2.UP,KEY_DOWN:Vector2.DOWN}[e.keycode]
 		selection_action("move",direction*(10 if e.shift_pressed else 1))
