@@ -14,6 +14,9 @@ const ACTIVE := Color("42392d")
 const TOOLS := {"Select":"mouse-pointer-2","Pan":"hand","Land":"map","Range":"mountain-snow","Rivers":"waves","Paths":"route","Forest":"trees","Symbols":"castle","Labels":"type","Eraser":"eraser"}
 const KEYS := [KEY_V,KEY_H,KEY_L,KEY_M,KEY_R,KEY_P,KEY_B,KEY_S,KEY_T,KEY_E]
 const Layers = Document.Layers
+const Generation = Document.Generation
+var terrain_key := ""
+var terrain_status: Label
 const SAVE := "user://draft.quill"
 var model := Document.new()
 var work := Workspace.new()
@@ -597,6 +600,7 @@ func selection_action(action: String, delta := Vector2.ZERO):
 				sel.ids = old_ids
 				hint.text = "   Choose a visible, unlocked layer for pasting."
 				return
+	Generation.reconcile(candidate,prior)
 	if not Document.valid(candidate) or JSON.stringify(candidate,"",false,true).to_utf8_buffer().size()>12000000:
 		sel.ids = old_ids
 		hint.text = "   Edit exceeds project limits. Try a smaller selection."
@@ -648,6 +652,102 @@ func batch_panel(panel: Control):
 	remove.add_theme_color_override("font_color",Color("ffb09c"))
 	hint.text = "   Drag to move   •   Arrows nudge   •   Shift + arrows move 10 px"
 
+func select_terrain(key: String, category := ""):
+	end_field()
+	var group: Dictionary = model.data.generation_groups[key]
+	var matches := []
+	var total := 0
+	for idx in model.data.items.size():
+		var item: Dictionary = model.data.items[idx]
+		var role: String = group.members.get(item.object_id,"")
+		if role=="" or (category!="" and role!=category): continue
+		total += 1
+		if work.art.stack.editable(Layers.owner(item)):
+			matches.append(idx)
+	if matches.is_empty():
+		hint.text = "   Show and unlock the group's layers to select its objects."
+		return
+	work.selection.filter = 0
+	work.selection.ids = matches
+	work.selection_updated()
+	if matches.size()<total:
+		hint.text = "   Selected %d of %d   •   Hidden or locked objects skipped" % [matches.size(),total]
+
+func detach_terrain(key: String):
+	if work.down: return
+	end_field()
+	var prior := model.data.duplicate(true)
+	Generation.detach(model.data,key,work.selection.ids)
+	commit(prior)
+	rebuild_selection()
+	hint.text = "   Detached from terrain group   •   Ctrl Z to restore the link"
+
+func rename_terrain(key: String):
+	var group: Dictionary = model.data.generation_groups[key]
+	ask("Name terrain group",group.name,func(value):
+		var prior := model.data.duplicate(true)
+		group.name = value
+		commit(prior)
+		rebuild_selection())
+
+func terrain_summary():
+	if terrain_key=="" or not is_instance_valid(terrain_status): return
+	var group: Dictionary = model.data.get("generation_groups",{}).get(terrain_key,{})
+	if group.is_empty(): return
+	terrain_status.text = "%d of %d selected   ·   %d edited" % [work.selection.ids.size(),group.members.size(),group.edited.size()]
+
+func terrain_panel(panel: Control):
+	terrain_key = ""
+	var groups: Dictionary = model.data.get("generation_groups",{})
+	if groups.is_empty(): return
+	var ids := work.selection.ids
+	if ids.is_empty():
+		label(panel,"Terrain groups",14,GOLD)
+		for key in groups:
+			var group: Dictionary = groups[key]
+			var row := stack(panel,false,4)
+			var b := button(row,group.name,"mountain-snow" if group.kind=="range" else "trees",select_terrain.bind(key),"Select editable objects in "+group.name)
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.clip_text = true
+			b.size_flags_horizontal = SIZE_EXPAND_FILL
+			b.add_theme_stylebox_override("normal",box(SURFACE))
+			label(row,str(group.members.size()),13,MUTED)
+		add(panel,HSeparator.new())
+		return
+	var key := Generation.group_of(model.data,model.data.items[ids[0]].object_id)
+	if key=="": return
+	var group: Dictionary = groups[key]
+	for idx in ids:
+		if not group.members.has(model.data.items[idx].object_id): return
+	terrain_key = key
+	var heading_row := stack(panel,false,4)
+	var name_label := label(heading_row,group.name,15,GOLD,true)
+	name_label.clip_text = true
+	name_label.tooltip_text = group.name
+	button(heading_row,"","pencil",rename_terrain.bind(key),"Rename this terrain group")
+	terrain_status = label(panel,"",12,MUTED)
+	terrain_summary()
+	var detail := "Peak size %d px" % group.settings.peak_size if group.kind=="range" else "Brush %d px" % group.settings.diameter
+	label(panel,"%s   ·   Seed %d" % [detail,group.seed],12,MUTED)
+	var actions := stack(panel,false,5)
+	var all := button(actions,"Select group","layers",select_terrain.bind(key),"Select all visible, unlocked members")
+	all.size_flags_horizontal = SIZE_EXPAND_FILL
+	all.add_theme_stylebox_override("normal",box(SURFACE))
+	button(actions,"Detach","",detach_terrain.bind(key),"Keep the selected artwork and remove its generation links")
+	if group.kind=="range":
+		var choices := ["Select part of range…"]
+		var roles := [""]
+		var counts := {}
+		for role in group.members.values():
+			counts[role] = counts.get(role,0)+1
+		for role in Generation.ROLES:
+			if counts.has(role):
+				choices.append("%s  ·  %d" % [role,counts[role]])
+				roles.append(role)
+		dropdown(panel,choices,0,func(i):
+			if i>0: select_terrain(key,roles[i]))
+	add(panel,HSeparator.new())
+
 func selection_panel():
 	var sel := work.selection
 	heading.text = "%d selected" % sel.ids.size() if sel.ids.size()>1 else "Select"
@@ -671,6 +771,7 @@ func selection_panel():
 	button(row,"All","",select_all_visible,"Select all visible matches (Ctrl A)")
 	add(inspector,HSeparator.new())
 	var panel := stack(scroll(inspector),true,5 if sel.ids.size()>1 else 8,true)
+	terrain_panel(panel)
 	if sel.ids.size()>1:
 		batch_panel(panel)
 		return
@@ -760,10 +861,11 @@ func sync():
 	back.disabled = model.undo.is_empty()
 	forward.disabled = model.redo.is_empty()
 	work.refresh()
+	terrain_summary()
 	layer_panel.refresh()
 
-func commit(prior: Dictionary, message := ""):
-	if model.commit(prior):
+func commit(prior: Dictionary, message := "", replacing := false):
+	if model.commit(prior,replacing):
 		autosave.start()
 		status.text = "Saving…"
 		sync()
@@ -774,6 +876,8 @@ func save_draft():
 	if work.down:
 		autosave.start()
 		return
+	if active_field:
+		Generation.reconcile(model.data,edit_start)
 	status.text = "Saved locally" if model.save(draft_path) else "Draft failed · use Save"
 
 func flush_draft():
@@ -801,7 +905,7 @@ func replace(doc: Dictionary):
 	work.destination = ""
 	layer_panel.collapsed.clear()
 	choose("Symbols" if doc.items.size() else "Land")
-	commit(prior)
+	commit(prior,"",true)
 	work.fit()
 
 func ask(caption: String, value: String, action: Callable):
@@ -895,7 +999,10 @@ func on_file(path: String, mode: String):
 	elif mode=="save":
 		if not path.to_lower().ends_with(".quill"):
 			path += ".quill"
-		hint.text = "   Saved "+path if model.save(path) else "   Could not save. Try a writable folder."
+		if model.save(path):
+			hint.text = "   Saved "+path if model.last_backup=="" else "   Saved   •   Previous file backed up to "+model.last_backup
+		else:
+			hint.text = "   Save failed. Check the project size and folder permissions."
 	else:
 		if not path.to_lower().ends_with(".png"):
 			path += ".png"

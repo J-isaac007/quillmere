@@ -40,6 +40,8 @@ Try [The Stormspine](examples/Stormspine.quill) or inspect the [range preview](e
 
 ## 0.4 · Make corrections easier
 
+**Stable identities and persistent terrain** — Every item and land stroke has a saved ID. New ranges and forest strokes keep the original input, generator version, seeds, settings, variation history and object membership. The [terrain group inspector](examples/Terrain-groups.png) supports renaming, selecting members by category, tracking edits and detaching objects. Legacy maps acquire IDs in memory. Saving over a legacy map creates a verified backup, and the staged file must reopen before replacement.
+
 **Layer management** — The [layer manager](examples/Layer-manager.png) adds custom drawing layers, nested folders, visibility, locking, opacity, order, solo view, drawing destinations and selection transfers. Older v1 maps use their original five layers. The terrain mask stays on Land, and the compass remains an independent overlay.
 
 **Selection and batch editing** — The [Select inspector](examples/Multiple-selection.png) now supports rectangle and lasso selection, adding and subtracting, type filters and selecting all visible matches. Move, nudge, duplicate, copy, paste, delete, align, scale, rotate, mirror, group, ungroup or change stacking order within a layer. Selection stays out of exports. Saved groups and symbol transforms use optional v1 fields.
@@ -48,7 +50,7 @@ Try [The Stormspine](examples/Stormspine.quill) or inspect the [range preview](e
 
 **First development build** — Keep the original dark workspace. In the [Range inspector](examples/Range-variation.png), reroll forests or foothills independently, or keep peaks and passes while regenerating the surrounding terrain. Swap the last two previews or compare either with the underlying map. The inspector retains excluded counts and has a restore button when hidden.
 
-**Scope** — These controls work before applying a ridge. Applied terrain is still a set of independent v1 objects. Individual pins, saved generation groups and regeneration after applying remain planned. The [design studies](design/README.md) are archived references.
+**Scope** — Rerolling still happens before applying a ridge. The saved records now support identifying the original objects and tracking manual changes. Post-placement regeneration, individual pins, editable ridge spines and local regeneration remain planned. The [design studies](design/README.md) are archived references.
 
 ### Usability goals within the existing editor
 

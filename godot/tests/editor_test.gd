@@ -30,6 +30,13 @@ func press(key: Key):
 	e.pressed = true
 	root.push_input(e)
 
+func placed_geometry(items: Array) -> Array:
+	var result := items.duplicate(true)
+	for item in result:
+		assert(item.has("object_id"))
+		item.erase("object_id")
+	return result
+
 func test():
 	var editor = load("res://editor.tscn").instantiate()
 	editor.draft_path = "res://../.build/editor-draft.quill"
@@ -68,10 +75,14 @@ func test():
 	pointer(target,true)
 	pointer(target,false)
 	assert(model.data.items.size()>count)
+	assert(model.data.generation_groups.size()==1)
+	var forest = model.data.generation_groups.values()[0]
+	assert(forest.kind=="forest" and forest.members.size()==model.data.items.size()-count)
+	var planted = model.data.duplicate(true)
 	editor.history(true)
 	assert(model.data.items.size()==count)
 	editor.history(false)
-	assert(model.data.items.size()>count)
+	assert(model.data==planted)
 	editor.choose("Atlas")
 	await capture("atlas")
 	assert(editor.inspector.get_child(1).get_child(0).get_child_count() > 6)
@@ -164,7 +175,10 @@ func test_range(editor):
 	assert(work.range_plan.groups==variation and model.data.items.is_empty())
 	var chosen = work.art.preview.duplicate(true)
 	press(KEY_ENTER)
-	assert(model.data.items==chosen and work.previous_plan==null)
+	assert(placed_geometry(model.data.items)==chosen and work.previous_plan==null)
+	var applied = model.data.duplicate(true)
+	var recipe = applied.generation_groups.values()[0]
+	assert(recipe.variations.size()==1 and recipe.variations[0].scope=="forests")
 	assert(model.save("res://../.build/variation.quill"))
 	var reopened = editor.Document.read("res://../.build/variation.quill")
 	assert(reopened.items.size()==chosen.size())
@@ -176,7 +190,7 @@ func test_range(editor):
 	editor.history(true)
 	assert(model.data.items.is_empty())
 	editor.history(false)
-	assert(model.data.items==chosen)
+	assert(model.data==applied)
 	editor.history(true)
 	work.rng.seed = 66
 	await process_frame
@@ -207,7 +221,8 @@ func test_range(editor):
 	drag_range(work,stroke)
 	assert(work.art.preview==first)
 	press(KEY_ENTER)
-	assert(model.data.items==first and work.art.preview.is_empty())
+	assert(placed_geometry(model.data.items)==first and work.art.preview.is_empty())
+	var original_range = model.data.duplicate(true)
 	var rendered_file := "res://../.build/stormspine.png"
 	assert(await work.export_png(rendered_file,1)==OK)
 	var blank := Image.load_from_file(preview_file)
@@ -222,7 +237,7 @@ func test_range(editor):
 	editor.history(true)
 	assert(model.data.items.is_empty())
 	editor.history(false)
-	assert(model.data.items==first)
+	assert(model.data==original_range)
 	assert(model.save("res://../.build/stormspine.quill"))
 	print("PASS: mouse-drawn ridge, preview toggles, variation, discard, grouped undo and redo")
 	for type in ["paths","rivers"]:

@@ -42,6 +42,8 @@ var last: Vector2
 var pending: Dictionary = {}
 var before: Dictionary
 var planted := 0
+var brush_rng := RandomNumberGenerator.new()
+var forest_dabs := []
 var range_plan := Mountains.new()
 var range_stroke: Array = []
 var previous_plan: Mountains
@@ -178,7 +180,13 @@ func apply_range():
 			return
 	var prior := model.data.duplicate(true)
 	var total := art.preview.size()
-	model.data.items.append_array(art.preview)
+	var first: int = model.data.items.size()
+	model.data.items.append_array(art.preview.duplicate(true))
+	Document.Generation.start(model.data,first,{
+		"kind":"range","seed":range_plan.ridge_seed,"stroke":range_stroke.duplicate(),
+		"variations":range_plan.variations.duplicate(true),
+		"settings":{"peak_size":peak_size,"extras":extras.duplicate()}
+	})
 	if not Document.valid(model.data) or JSON.stringify(model.data,"",false,true).to_utf8_buffer().size()>12000000:
 		model.data = prior
 		changed.emit(prior,"Map capacity reached. Shorten the ridge or turn off suggestions.")
@@ -371,6 +379,7 @@ func target(kind: String) -> String:
 func put_new_items(first: int):
 	for i in range(first,model.data.items.size()):
 		var item: Dictionary = model.data.items[i]
+		if not item.has("object_id"): item.object_id = Document.Generation.new_id()
 		Layers.assign(item,destination)
 		if art.stack.solo=="":
 			model.data.hidden.erase(Layers.owner(item))
@@ -440,13 +449,16 @@ func begin(p: Vector2, additive := false, subtract := false, force_area := false
 		refresh()
 	elif tool=="Forest":
 		model.prepare_forest(label_bounds())
+		brush_rng.seed = rng.randi()
+		forest_dabs.clear()
 		planted = 0
 		plant(p)
 	elif tool=="Eraser":
 		erase_at(p)
 
 func plant(p: Vector2):
-	var added := model.plant(p,sizes.Forest/2.0,density,trees,rng)
+	forest_dabs.append_array([p.x,p.y])
+	var added := model.plant(p,sizes.Forest/2.0,density,trees,brush_rng)
 	if added:
 		put_new_items(model.data.items.size()-added)
 		planted += added
@@ -506,6 +518,7 @@ func finish():
 	var message := ""
 	if not pending.is_empty():
 		if tool == "Land":
+			pending.object_id = Document.Generation.new_id()
 			model.data.terrain.append(pending)
 			model.land.paint(pending)
 			model.land.texture.update(model.land.image)
@@ -523,6 +536,17 @@ func finish():
 			model.data.hidden = before.hidden.duplicate()
 		pending = {}
 	if tool=="Forest":
+		if planted:
+			Document.Generation.start(model.data,before.items.size(),{
+				"kind":"forest","seed":brush_rng.seed,"stroke":forest_dabs.duplicate(),
+				"settings":{"diameter":sizes.Forest,"density":density,"trees":trees}
+			})
+			if not Document.valid(model.data) or JSON.stringify(model.data,"",false,true).to_utf8_buffer().size()>12000000:
+				model.data = before
+				refresh()
+				changed.emit(before,"Map capacity reached. Try a shorter forest stroke.")
+				before = {}
+				return
 		message = "Planted %d trees" % planted if planted else "Try open land away from roads and labels"
 	refresh()
 	changed.emit(before,message)

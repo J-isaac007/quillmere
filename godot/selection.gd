@@ -168,6 +168,8 @@ func insert(doc: Dictionary, source: Array, offset: int):
 	var groups := {}
 	for old in source:
 		var it: Dictionary = old.duplicate(true)
+		# Copies are independent artwork, even when copied across documents.
+		it.object_id = Document.Generation.new_id()
 		if it.has("edit_group"):
 			if not groups.has(it.edit_group):
 				groups[it.edit_group] = group

@@ -23,6 +23,7 @@ The export preset expects the 4.8 stable x86-64 release template under `.build/`
 ```powershell
 & $Godot --headless --path godot --quit-after 10 --script res://tests/model_test.gd
 & $Godot --headless --path godot --quit-after 10 --script res://tests/range_test.gd
+& $Godot --path godot --resolution 1440x900 --quit-after 240 --script res://tests/generation_test.gd
 & $Godot --path godot --resolution 1440x900 --quit-after 220 --script res://tests/editor_test.gd
 & $Godot --path godot --resolution 1280x800 --quit-after 240 --script res://tests/selection_test.gd
 & $Godot --path godot --resolution 1440x900 --quit-after 240 --script res://tests/layers_test.gd
@@ -30,6 +31,14 @@ node tests/compatibility.cjs
 ```
 
 Look for a PASS line from **each** command and no script errors. The frame limit guards against a hung test. A zero exit code alone is insufficient. The graphical tests use dedicated test drafts and write screenshots, sample projects and PNGs under `.build/`. Repeat at 950x670 to check smaller windows. The last command reads the projects with the legacy JavaScript reader and checks that extended object and layer fields survive parsing. The maximum allowed difference for non-integer values is 0.00000001 map units.
+
+## Persistent object and generation data
+
+Every record in `items` and `terrain` carries a 32-character hexadecimal `object_id`. The numeric `id` on a symbol still selects its artwork. New IDs use random bytes independent of terrain randomness. Missing IDs in a legacy file derive from its content digest and record ordinal on initial import. Once assigned, IDs travel with objects through reordering and edits.
+
+Optional `generation_groups` maps group IDs to generator version, kind, name, seed, input stroke, settings, category membership and edited member IDs. Range variations record the scope and seed of each reroll in order. Forest strokes store the actual brush centers and use one local random stream. Membership uses object IDs. Manual `edit_group` and `paint_layer` values remain independent. The reader rejects duplicate identities, missing members, conflicting memberships and invalid settings.
+
+The generation test also runs headless. It verifies legacy backup and upgrade behavior, edits, undo, redo, independent copies, layer locks, recovery of both kinds of group and deterministic replay on the original input map. The interactive editor doesn't yet regenerate applied groups.
 
 ## Source guide
 
@@ -42,6 +51,7 @@ Look for a PASS line from **each** command and no script errors. The frame limit
 | `godot/new_map.gd`, `godot/landmasses.gd` | Seeded starter coastlines with a live preview |
 | `godot/mountain_range.gd`, `godot/drainage.gd` | Sampled ridge geometry, low crossings, outward drainage, foothill and tree placement |
 | `godot/document.gd` | v1 validation, save and load, undo groups, bridge intersections and forest placement |
+| `godot/generation.gd` | Stable IDs, generation records, membership, edit tracking and validation |
 | `godot/land.gd`, `paper.gdshader` | Seeded shoreline reconstruction, editable land mask, paper and water shading |
 | `godot/illustration.gd` | Map lettering, stamps, compass, paths, picking and label bounds |
 | `godot/art/`, `godot/elden.quill` | Imported assets, their licenses and the editable example document |

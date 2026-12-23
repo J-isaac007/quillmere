@@ -23,7 +23,11 @@ function compare(a,b) {
     assert.equal(a,b);
   }
 }
-compare(original,restored);
+const withoutIds = entries => entries.map(({object_id,...rest})=>rest);
+const restoredIds = [...restored.terrain,...restored.items].map(item=>item.object_id);
+assert.ok(restoredIds.every(uid=>/^[0-9a-f]{32}$/.test(uid)));
+assert.equal(new Set(restoredIds).size,restoredIds.length);
+compare(original,{...restored,terrain:withoutIds(restored.terrain),items:withoutIds(restored.items)});
 console.log('Largest numeric round-trip difference',maxError);
 const changed = parse(read('.build/editor-draft.quill'));
 assert.ok(changed.items.some(item=>item.id===14));
@@ -35,8 +39,19 @@ assert.ok(range.items.some(item => item.layer === 'rivers'));
 const variation = parse(read('.build/variation.quill'));
 const trees = item => [8,9,10,11].includes(item.id);
 const fixed = map => map.items.filter(item => !trees(item));
-compare(fixed(range),fixed(variation));
-assert.notDeepEqual(range.items.filter(trees),variation.items.filter(trees));
+compare(withoutIds(fixed(range)),withoutIds(fixed(variation)));
+assert.notDeepEqual(withoutIds(range.items.filter(trees)),withoutIds(variation.items.filter(trees)));
+for (const map of [range,variation]) {
+  const group = Object.values(map.generation_groups)[0];
+  assert.equal(group.kind,'range');
+  assert.deepEqual(Object.keys(group.members).sort(), Array.from(map.items,item => item.object_id).sort());
+}
+assert.equal(Object.values(variation.generation_groups)[0].variations[0].scope,'forests');
+const generated = parse(read('.build/generation.quill'));
+const groups = Object.values(generated.generation_groups);
+assert.equal(groups.length,2);
+assert.equal(Object.keys(groups.find(g=>g.kind==='range').edited).length,1);
+assert.ok(groups.find(g=>g.kind==='forest').stroke.length>2);
 console.log('PASS: v1 reader accepted the sample, draft, range and forest variation. All non-tree items match.');
 const multi = parse(read('.build/multi.quill'));
 assert.equal(multi.items[5].edit_group,multi.items[8].edit_group);

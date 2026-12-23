@@ -2,6 +2,7 @@ extends RefCounted
 
 const Land = preload("res://land.gd")
 const Layers = preload("res://layers.gd")
+const Generation = preload("res://generation.gd")
 const LAYERS = Layers.BUILTINS
 const PAGE = Rect2(0, 0, 1400, 1050)
 const HISTORY = 60
@@ -9,6 +10,7 @@ var land := Land.new()
 var data: Dictionary
 var undo: Array = []
 var redo: Array = []
+var last_backup := ""
 
 static func blank(title: String) -> Dictionary:
 	return {"version":1, "name":title, "terrain":[], "items":[], "hidden":[], "compass":true}
@@ -75,16 +77,46 @@ static func valid(d) -> bool:
 				return false
 		else:
 			return false
-	return true
+	return Generation.valid(d)
 
 static func read(path: String) -> Dictionary:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if not f or f.get_length() > 12000000:
 		return {}
-	var result = JSON.parse_string(f.get_as_text())
-	return result if valid(result) else {}
+	var text := f.get_as_text()
+	var result = JSON.parse_string(text)
+	if not valid(result):
+		return {}
+	# An unchanged legacy file resolves to the same IDs on every open,
+	# even before the user first saves the upgraded map.
+	if Generation.needs_ids(result):
+		Generation.identify(result,text.sha256_text().left(24))
+		if not Generation.valid(result): return {}
+	return result
+
+func backup_legacy(path: String) -> bool:
+	if not FileAccess.file_exists(path): return true
+	var old := FileAccess.open(path,FileAccess.READ)
+	if not old: return false
+	if old.get_length()>12000000: return false
+	var doc = JSON.parse_string(old.get_as_text())
+	old.close()
+	if valid(doc) and not Generation.needs_ids(doc): return true
+	var backup := path+".pre-ids.bak"
+	var n := 1
+	while FileAccess.file_exists(backup):
+		backup = path+".pre-ids.%d.bak" % n
+		n += 1
+	if DirAccess.copy_absolute(ProjectSettings.globalize_path(path),ProjectSettings.globalize_path(backup))!=OK:
+		return false
+	var checksum := FileAccess.get_sha256(path)
+	if checksum.is_empty() or checksum!=FileAccess.get_sha256(backup): return false
+	last_backup = backup
+	return true
 
 func save(path: String) -> bool:
+	last_backup = ""
+	Generation.identify(data)
 	var content := JSON.stringify(data, "", false, true)
 	if content.to_utf8_buffer().size() > 12000000 or not valid(data):
 		return false
@@ -96,15 +128,24 @@ func save(path: String) -> bool:
 	file.flush()
 	var ok := file.get_error() == OK
 	file.close()
-	return ok and DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(path)) == OK
+	if not ok or FileAccess.get_file_as_string(temp)!=content or read(temp).is_empty():
+		return false
+	if not backup_legacy(path): return false
+	return DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(path)) == OK
 
 func replace(next: Dictionary):
+	Generation.identify(next)
 	data = next
 	land.rebuild(data.terrain)
 
-func commit(before: Dictionary) -> bool:
+func commit(before: Dictionary, replacing := false) -> bool:
 	if before == data:
 		return false
+	Generation.identify(data)
+	# A file opened over a related draft already carries its own edit history.
+	# Differences between the two documents aren't manual changes to the new file.
+	if not replacing:
+		Generation.reconcile(data,before)
 	undo.push_back(before)
 	if undo.size() > HISTORY:
 		undo.pop_front()
@@ -152,7 +193,7 @@ static func near_line(p: Vector2, path: PackedVector2Array, distance: float) -> 
 	return false
 
 func stamp(id: int, p: Vector2, size: float):
-	data.items.append({"layer":"symbols","id":id,"x":p.x,"y":p.y,"size":size,"name":"","note":""})
+	data.items.append({"object_id":Generation.new_id(),"layer":"symbols","id":id,"x":p.x,"y":p.y,"size":size,"name":"","note":""})
 
 func add_bridges(road: Dictionary) -> int:
 	var route := line(road)

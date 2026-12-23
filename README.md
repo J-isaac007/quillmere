@@ -12,6 +12,23 @@ Launch [Quillmere 0.4 for Windows](dist/Godot/Quillmere-0.4-dev.exe) after build
 
 The first launch opens **The Elden Isles**. Click **Atlas**, search for “salt” and choose Westhaven. Edit the town's history, drag the village to another part of the coast, then press **F** to see the whole map.
 
+## Revisit generated terrain
+
+Try [The Stormspine with terrain links](examples/Stormspine-linked.quill). Open it from the map title menu, press **V** and choose **Mountain range 1**. Use **Select part of range** to select the forest. Nudge it with the arrow keys, save a copy and reopen it to see the edited count.
+
+Apply a mountain range or draw a forest stroke. Press **V** and click empty space to see **Terrain groups** in the Select inspector. Choose a group, or click one of its objects on the map. [View the terrain group inspector](examples/Terrain-groups.png).
+
+- Click the pencil to rename the group. **Select group** selects its visible, unlocked objects. For a range, **Select part of range** selects just the peaks, foothills, forests, rivers or passes.
+- The inspector shows the original seed and size, the number of selected members and how many have been edited. Moving or changing a member preserves its link. A manual **Ctrl G** group is separate and can span several terrain groups.
+- **Detach** keeps the artwork and removes the selected objects from the terrain group. Deleting or detaching its last member removes the group. **Ctrl Z** restores the links. Duplicates and pasted copies start as independent objects with fresh IDs.
+- The saved group records the original stroke, generator version, seed, settings and any selective variations. Changing a placed range by rerunning the generator remains a future feature.
+
+### Opening older projects
+
+Existing v1 maps receive stable object IDs in memory. Opening a file leaves it untouched. The first time you overwrite a file containing objects without IDs, Quillmere keeps the original alongside it as `filename.quill.pre-ids.bak`. Later backups receive a numbered suffix. To restore one, copy the backup to a new file ending in `.quill`. Saving under a new name leaves the old project untouched.
+
+Old maps lack the original generation records, so previously placed mountains and trees remain ordinary objects. Earlier editors can read the artwork but do not maintain the new generation links. Keep an unmodified copy when working across versions.
+
 ## Organize the map with layers
 
 Open **Layers → Manage** in the right sidebar. [See the layer manager](examples/Layer-manager.png). The list runs from front to back. The topmost unlocked mark under the pointer wins when two objects overlap.
@@ -50,7 +67,7 @@ Press **M** and draw a ridge across open land. Set **Vary** to **Forests only** 
 
 Click **Swap** to switch between the last two proposals. Hold **C** or click **Original** to compare with the underlying map. Return to **Preview** to apply it. Changing peak size rebuilds the entire proposal and clears the swap history. Excluded groups keep their positions reserved so you can restore them without collisions.
 
-Selective changes are available during preview. Applying a range creates independent objects in the same v1 file format as 0.3.
+Selective regeneration is available during preview. Applying a range creates individually editable objects linked to a persistent terrain group in the v1 file.
 
 ## Draw a mountain range
 
@@ -60,7 +77,7 @@ Selective changes are available during preview. Applying a range creates indepen
 4. Press **Enter** to place the range or **Esc** to discard it. Drawing again or changing tools discards the previous preview. Only applied features appear in saved projects and exported images. Show and unlock the layers needed by the proposal before applying. **Ctrl Z** removes the whole range in one step.
 5. Press **V** and select a river or pass. Turn on **Edit bends** to drag handles, double-click a segment to insert a point or right-click a handle to remove one. Zoom in to separate nearby handles. Turn off **Edit bends** to move the whole line.
 
-The generator uses map geometry and distance to open water, river lines and sheet edges. It doesn't calculate elevation or simulate rainfall. Passes reserve gaps between peaks, so a gap may remain after turning the dotted trail off. Applied features become editable objects. There is no live link to the original ridge.
+The generator uses map geometry and distance to open water, river lines and sheet edges. It doesn't calculate elevation or simulate rainfall. Passes reserve gaps between peaks, so a gap may remain after turning the dotted trail off. Editing one applied feature leaves its neighbors in place.
 
 Open [The Stormspine](examples/Stormspine.quill) from **Open project** to explore the result or [view the exported map](examples/Stormspine.png).
 

@@ -12,6 +12,7 @@ var ridge := Curve2D.new()
 var stations: Array[Dictionary] = []
 var peak_size: float
 var ridge_seed: int
+var variations := []
 
 static func symbol(id: int, p: Vector2, size: float) -> Dictionary:
 	return {"layer":"symbols","id":id,"x":p.x,"y":p.y,"size":size,"name":"","note":""}
@@ -43,6 +44,7 @@ func generate(doc: Document, stroke_points: Array, size: float, variation: int, 
 	model = doc
 	peak_size = size
 	ridge_seed = variation
+	variations.clear()
 	random.seed = variation
 	ridge.clear_points()
 	stations.clear()
@@ -100,6 +102,8 @@ func vary_from(original, scope: Scope, variation: int, labels: Array[Rect2]):
 	model = original.model
 	peak_size = original.peak_size
 	ridge_seed = original.ridge_seed
+	variations = original.variations.duplicate(true)
+	variations.append({"scope":Document.Generation.SCOPES[scope],"seed":variation})
 	ridge = original.ridge.duplicate()
 	stations = original.stations.duplicate(true)
 	groups = original.groups.duplicate(true)
